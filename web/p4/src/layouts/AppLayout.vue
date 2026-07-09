@@ -21,9 +21,13 @@ const props = defineProps({
     type: String,
     default: 'standard',
   },
+  showLogout: {
+    type: Boolean,
+    default: false,
+  },
 })
 
-const emit = defineEmits(['navigate', 'refresh', 'changeUiMode'])
+const emit = defineEmits(['navigate', 'refresh', 'changeUiMode', 'logout'])
 
 const sidebarCollapsed = ref(false)
 const mobileMenuOpen = ref(false)
@@ -54,10 +58,12 @@ function navigate(id) {
         :sidebar-collapsed="sidebarCollapsed"
         :loading="loading"
         :ui-mode="uiMode"
+        :show-logout="showLogout"
         @refresh="$emit('refresh')"
         @toggle-sidebar="sidebarCollapsed = !sidebarCollapsed"
         @open-mobile-menu="mobileMenuOpen = true"
         @change-ui-mode="$emit('changeUiMode', $event)"
+        @logout="$emit('logout')"
       />
 
       <main id="main-content" class="app-main" tabindex="-1">

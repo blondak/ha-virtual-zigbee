@@ -1,5 +1,5 @@
 <script setup>
-import { Menu, PanelLeftClose, PanelLeftOpen, RefreshCcw } from '@lucide/vue'
+import { LogOut, Menu, PanelLeftClose, PanelLeftOpen, RefreshCcw } from '@lucide/vue'
 import { computed } from 'vue'
 import BaseButton from './ui/BaseButton.vue'
 import ThemeToggle from './ThemeToggle.vue'
@@ -25,9 +25,13 @@ const props = defineProps({
     type: String,
     default: 'standard',
   },
+  showLogout: {
+    type: Boolean,
+    default: false,
+  },
 })
 
-defineEmits(['refresh', 'toggleSidebar', 'openMobileMenu', 'changeUiMode'])
+defineEmits(['refresh', 'toggleSidebar', 'openMobileMenu', 'changeUiMode', 'logout'])
 
 const sidebarLabel = computed(() => (props.sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'))
 
@@ -84,6 +88,18 @@ const uiModes = [
         </button>
       </div>
       <ThemeToggle />
+      <BaseButton
+        v-if="showLogout"
+        variant="ghost"
+        size="icon"
+        aria-label="Sign out"
+        title="Sign out"
+        @click="$emit('logout')"
+      >
+        <template #icon>
+          <LogOut :size="17" />
+        </template>
+      </BaseButton>
       <BaseButton variant="secondary" :loading="loading" :disabled="loading" @click="$emit('refresh')">
         <template #icon>
           <RefreshCcw :size="17" :class="{ 'is-spinning': loading }" />

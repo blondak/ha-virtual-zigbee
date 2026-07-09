@@ -1,6 +1,6 @@
 <script setup>
-import { computed } from 'vue'
-import { Download, RefreshCw } from '@lucide/vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { Download, Maximize2, Minimize2, RefreshCw } from '@lucide/vue'
 import BaseButton from '../components/ui/BaseButton.vue'
 import BaseCard from '../components/ui/BaseCard.vue'
 import ErrorState from '../components/ui/ErrorState.vue'
@@ -72,9 +72,19 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  p4LogsReloadIntervalMs: {
+    type: Number,
+    default: 0,
+  },
+  p4LogsReloadIntervalOptions: {
+    type: Array,
+    default: () => [],
+  },
 })
 
-defineEmits(['refresh', 'refreshLogs'])
+defineEmits(['refresh', 'refreshLogs', 'setLogsReloadInterval'])
+
+const p4ConsoleMaximized = ref(false)
 
 const payloads = computed(() => [
   { title: 'Health', value: props.health },
@@ -88,6 +98,15 @@ const payloads = computed(() => [
 ])
 
 const logEntries = computed(() => (Array.isArray(props.p4Logs?.entries) ? props.p4Logs.entries : []))
+const p4LogsSubtitle = computed(() => {
+  let state = props.p4LogsStreaming ? 'streaming' : 'reconnecting'
+  if (props.p4Logs?.sinkEnabled === false) {
+    state = 'sink disabled'
+  } else if (props.p4Logs?.sinkInstalled === false) {
+    state = 'sink not installed'
+  }
+  return `${state} / ${props.p4Logs?.count ?? 0} entries / last sequence ${props.p4Logs?.lastSequence ?? 0}`
+})
 const logText = computed(() => {
   if (logEntries.value.length === 0) {
     return 'No log entries'
@@ -138,6 +157,24 @@ function downloadSnapshot() {
   anchor.click()
   URL.revokeObjectURL(url)
 }
+
+function toggleP4ConsoleMaximized() {
+  p4ConsoleMaximized.value = !p4ConsoleMaximized.value
+}
+
+function handleKeydown(event) {
+  if (event.key === 'Escape' && p4ConsoleMaximized.value) {
+    p4ConsoleMaximized.value = false
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', handleKeydown)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleKeydown)
+})
 </script>
 
 <template>
@@ -213,9 +250,39 @@ function downloadSnapshot() {
 
     <BaseCard
       title="P4 Web Console"
-      :subtitle="`${p4LogsStreaming ? 'streaming' : 'reconnecting'} / ${p4Logs?.count ?? 0} entries / last sequence ${p4Logs?.lastSequence ?? 0}`"
+      :subtitle="p4LogsSubtitle"
+      class="web-console-card"
+      :class="{ 'web-console-card--maximized': p4ConsoleMaximized }"
     >
       <template #actions>
+        <label class="compact-select">
+          <span>Auto reload</span>
+          <select
+            :value="p4LogsReloadIntervalMs"
+            @change="$emit('setLogsReloadInterval', $event.target.value)"
+          >
+            <option
+              v-for="option in p4LogsReloadIntervalOptions"
+              :key="option.value"
+              :value="option.value"
+            >
+              {{ option.label }}
+            </option>
+          </select>
+        </label>
+        <BaseButton
+          variant="secondary"
+          size="icon"
+          :aria-label="p4ConsoleMaximized ? 'Restore console' : 'Maximize console'"
+          :title="p4ConsoleMaximized ? 'Restore console' : 'Maximize console'"
+          :aria-pressed="p4ConsoleMaximized ? 'true' : 'false'"
+          @click="toggleP4ConsoleMaximized"
+        >
+          <template #icon>
+            <Minimize2 v-if="p4ConsoleMaximized" :size="16" />
+            <Maximize2 v-else :size="16" />
+          </template>
+        </BaseButton>
         <BaseButton
           variant="secondary"
           size="sm"

@@ -18,6 +18,8 @@ This repository currently contains the working implementation layer:
 - Native CMake tests for the shared code.
 - PlatformIO subprojects for P4 and H2 firmware.
 - P4 HTTP API, network/HA configuration and Vue setup/debug UI.
+- P4 Web UI/API first-run admin password, session cookie login and CSRF
+  protection for mutating API requests.
 - P4 to H2 runtime UART link with H2 OTA and endpoint config sync.
 - H2 persists the latest endpoint config and P4 can resync it during status
   checks if H2 restarts independently.
@@ -88,6 +90,18 @@ make ota-upload IP=192.168.1.50
 make ota-upload-h2 IP=192.168.1.50
 make ota-upload-p4 IP=192.168.1.50
 ```
+
+These targets log in to the P4 web API first and prompt for the P4 UI password
+when no password is provided. If the interactive password is wrong, the prompt
+allows up to three attempts. For non-interactive use:
+
+```sh
+OTA_PASSWORD='admin-password' make ota-upload IP=192.168.1.50
+make ota-upload-p4 IP=192.168.1.50 PASSWORD='admin-password'
+```
+
+For HTTPS P4 URLs with an untrusted local certificate, add `OTA_SCHEME=https`
+and `OTA_INSECURE=1`.
 
 `ota-upload` uploads H2 first and P4 second because a successful P4 OTA schedules
 a P4 restart.

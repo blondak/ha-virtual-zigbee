@@ -107,6 +107,48 @@ p {
   min-height: 100vh;
 }
 
+.auth-shell {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 24px;
+  background: var(--bg);
+}
+
+.auth-panel {
+  display: grid;
+  width: min(100%, 420px);
+  gap: 16px;
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.auth-panel__brand {
+  display: grid;
+  gap: 3px;
+}
+
+.auth-panel__brand span {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 760;
+  text-transform: uppercase;
+}
+
+.auth-panel__brand h1 {
+  color: var(--text);
+  font-size: 24px;
+  line-height: 1.18;
+}
+
+.auth-panel__status {
+  color: var(--text-muted);
+  font-weight: 680;
+}
+
 .app-shell {
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
@@ -469,6 +511,22 @@ p {
   white-space: pre;
 }
 
+.web-console-card--maximized {
+  position: fixed;
+  inset: 12px;
+  z-index: 120;
+  grid-template-rows: auto minmax(0, 1fr);
+  max-height: calc(100vh - 24px);
+  overflow: hidden;
+  box-shadow: 0 22px 80px rgb(0 0 0 / 0.32);
+}
+
+.web-console-card--maximized .web-console-output {
+  min-height: 0;
+  max-height: none;
+  height: 100%;
+}
+
 .base-card {
   display: grid;
   gap: 14px;
@@ -507,6 +565,26 @@ p {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.compact-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 720;
+}
+
+.compact-select select {
+  min-width: 96px;
+  min-height: 34px;
+  padding: 6px 28px 6px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 680;
 }
 
 .base-button {

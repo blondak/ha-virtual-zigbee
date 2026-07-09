@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "freertos/FreeRTOS.h"
+#include "freertos/event_groups.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -34,9 +35,12 @@
 #include "esp_netif_defaults.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
+#include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_websocket_client.h"
+#include "mbedtls/md.h"
+#include "mbedtls/pkcs5.h"
 #include "mbedtls/sha256.h"
 #include "nvs.h"
 #include "nvs_flash.h"
@@ -79,7 +83,9 @@ constexpr uint32_t kHaWebSocketClientTaskStackSize = 8192;
 constexpr uint32_t kHaWebSocketNetworkTimeoutMs = 10000;
 constexpr uint32_t kHaWebSocketReconnectTimeoutMs = 5000;
 constexpr uint32_t kHaWebSocketPingIntervalSeconds = 20;
+constexpr uint32_t kHaStateNetworkReadyWaitMs = 30000;
 constexpr size_t kHaWebSocketMaxMessageBytes = 65536;
+constexpr EventBits_t kNetworkReadyBit = static_cast<EventBits_t>(1U << 0);
 constexpr bool kWebLogSinkEnabled = ZM_WEB_LOG_SINK_ENABLED != 0;
 constexpr size_t kWebLogCapacity = 192;
 constexpr size_t kWebLogLineMax = 384;
@@ -96,7 +102,7 @@ constexpr int kUsbDeviceAddressListSize = 8;
 constexpr size_t kH2ZigbeeCommandQueueLength = 8;
 constexpr size_t kHaStateHttpMaxResponseBytes = 65536;
 constexpr uint16_t kHttpMaxUriHandlers = 32;
-constexpr uint16_t kHttpRegisteredRouteCount = 24;
+constexpr uint16_t kHttpRegisteredRouteCount = 28;
 static_assert(kHttpRegisteredRouteCount <= kHttpMaxUriHandlers,
               "HTTP route count exceeds ESP HTTP server max_uri_handlers");
 constexpr uint16_t kZigbeePairingWindowSeconds =
@@ -133,6 +139,45 @@ constexpr const char *kNetworkConfigDnsBackupKey = "dns_backup";
 constexpr const char *kNetworkConfigDnsFallbackKey = "dns_fallback";
 constexpr const char *kNetworkModeDhcp = "dhcp";
 constexpr const char *kNetworkModeStatic = "static";
+constexpr const char *kAuthNvsNamespace = "p4_auth";
+constexpr const char *kAuthSaltKey = "salt";
+constexpr const char *kAuthHashKey = "hash";
+constexpr const char *kAuthIterationsKey = "iterations";
+constexpr const char *kAuthSessionCookieName = "zm_session";
+constexpr const char *kAuthCsrfHeaderName = "X-CSRF-Token";
+constexpr uint32_t kAuthPbkdf2Iterations = 32768;
+constexpr size_t kAuthSaltBytes = 16;
+constexpr size_t kAuthHashBytes = 32;
+constexpr size_t kAuthSessionTokenBytes = 32;
+constexpr size_t kAuthCsrfTokenBytes = 24;
+constexpr size_t kAuthMaxSessions = 4;
+constexpr size_t kAuthPasswordMinLength = 8;
+constexpr size_t kAuthPasswordMaxLength = 128;
+constexpr int64_t kAuthSessionMaxAgeUs = 24LL * 60LL * 60LL * 1000000LL;
+constexpr uint32_t kAuthMaxFailedLogins = 5;
+constexpr int64_t kAuthLoginLockoutUs = 30LL * 1000000LL;
+
+struct AuthConfig {
+    bool configured = false;
+    std::string salt_hex;
+    std::string hash_hex;
+    uint32_t iterations = kAuthPbkdf2Iterations;
+};
+
+struct AuthSession {
+    bool active = false;
+    std::string token;
+    std::string csrf_token;
+    std::string cookie_header;
+    int64_t expires_at_us = 0;
+};
+
+struct AuthSessionView {
+    bool authenticated = false;
+    std::string token;
+    std::string csrf_token;
+    int64_t expires_at_us = 0;
+};
 
 struct WebLogEntry {
     uint32_t sequence = 0;
@@ -298,6 +343,8 @@ struct EthernetRuntime {
     esp_eth_netif_glue_handle_t glue = nullptr;
     bool started = false;
     bool link_up = false;
+    bool has_ipv4 = false;
+    esp_ip4_addr_t ipv4_address = {};
     bool mac_configured = false;
     std::array<uint8_t, 6> mac_address = {};
     bool network_config_applied = false;
@@ -460,9 +507,37 @@ struct HaStateSyncContext {
     int64_t last_ws_event_us = 0;
 };
 
+enum class HaRuntimeState : uint8_t {
+    NotConfigured,
+    Configured,
+    WaitingNetwork,
+    Connecting,
+    Connected,
+    Disconnected,
+    Error,
+};
+
+struct HaRuntimeStatus {
+    HaRuntimeState state = HaRuntimeState::NotConfigured;
+    bool ws_connected = false;
+    bool ws_authenticated = false;
+    bool ws_subscribed = false;
+    uint32_t ws_events = 0;
+    uint32_t ws_reports = 0;
+    uint32_t ws_parse_errors = 0;
+    uint32_t ws_errors = 0;
+    int64_t updated_at_us = 0;
+    int64_t connected_at_us = 0;
+    int64_t last_ws_message_us = 0;
+    int64_t last_ws_event_us = 0;
+};
+
 EthernetRuntime g_eth;
 UsbRuntime g_usb;
 H2UartRuntime g_h2_uart;
+EventGroupHandle_t g_network_event_group = nullptr;
+HaRuntimeStatus g_ha_runtime;
+portMUX_TYPE g_ha_runtime_lock = portMUX_INITIALIZER_UNLOCKED;
 std::array<WebLogEntry, kWebLogCapacity> g_web_log_entries;
 portMUX_TYPE g_web_log_lock = portMUX_INITIALIZER_UNLOCKED;
 size_t g_web_log_count = 0;
@@ -477,6 +552,10 @@ TaskHandle_t g_h2_zigbee_command_dispatch_task = nullptr;
 TaskHandle_t g_ha_state_monitor_task = nullptr;
 httpd_handle_t g_http_server = nullptr;
 TaskHandle_t g_http_supervisor_task = nullptr;
+SemaphoreHandle_t g_auth_lock = nullptr;
+std::array<AuthSession, kAuthMaxSessions> g_auth_sessions;
+uint32_t g_auth_failed_login_count = 0;
+int64_t g_auth_login_locked_until_us = 0;
 
 constexpr int kH2UartBaudCandidates[] = {
     ZM_H2_UART_BAUD,
@@ -509,6 +588,235 @@ constexpr H2LinkTransportDescriptor kH2LinkTransports[] = {
 uint32_t p4_uptime_ms()
 {
     return static_cast<uint32_t>(esp_timer_get_time() / 1000ULL);
+}
+
+void set_network_ready_signal(bool ready)
+{
+    if (g_network_event_group == nullptr) {
+        return;
+    }
+    if (ready) {
+        xEventGroupSetBits(g_network_event_group, kNetworkReadyBit);
+    } else {
+        xEventGroupClearBits(g_network_event_group, kNetworkReadyBit);
+    }
+}
+
+bool ethernet_ipv4_ready()
+{
+    if (!g_eth.started || !g_eth.link_up || g_eth.netif == nullptr) {
+        return false;
+    }
+
+    esp_netif_ip_info_t ip_info = {};
+    return esp_netif_get_ip_info(g_eth.netif, &ip_info) == ESP_OK && ip_info.ip.addr != 0;
+}
+
+const char *ethernet_ready_state()
+{
+    if (!g_eth.started) {
+        return "stopped";
+    }
+    if (!g_eth.link_up) {
+        return "link_down";
+    }
+    if (!ethernet_ipv4_ready()) {
+        return "no_ipv4";
+    }
+    return "ready";
+}
+
+void clear_ethernet_ipv4_ready()
+{
+    g_eth.has_ipv4 = false;
+    g_eth.ipv4_address.addr = 0;
+    set_network_ready_signal(false);
+}
+
+void set_ethernet_ipv4_ready(const esp_ip4_addr_t &address)
+{
+    g_eth.has_ipv4 = address.addr != 0;
+    g_eth.ipv4_address = address;
+    set_network_ready_signal(g_eth.has_ipv4 && ethernet_ipv4_ready());
+}
+
+bool wait_for_ethernet_ipv4_ready(const char *source, uint32_t timeout_ms)
+{
+    if (ethernet_ipv4_ready()) {
+        return true;
+    }
+
+    ESP_LOGI(kTag,
+             "%s waiting for Ethernet IPv4 before connecting to HA",
+             source == nullptr ? "network client" : source);
+
+    if (g_network_event_group == nullptr) {
+        vTaskDelay(pdMS_TO_TICKS(timeout_ms));
+        return ethernet_ipv4_ready();
+    }
+
+    const EventBits_t bits = xEventGroupWaitBits(g_network_event_group,
+                                                 kNetworkReadyBit,
+                                                 pdFALSE,
+                                                 pdTRUE,
+                                                 pdMS_TO_TICKS(timeout_ms));
+    const bool ready = (bits & kNetworkReadyBit) != 0 && ethernet_ipv4_ready();
+    if (ready) {
+        ESP_LOGI(kTag,
+                 "%s Ethernet IPv4 ready",
+                 source == nullptr ? "network client" : source);
+    } else {
+        ESP_LOGW(kTag,
+                 "%s still waiting for Ethernet IPv4 after %lu ms",
+                 source == nullptr ? "network client" : source,
+                 static_cast<unsigned long>(timeout_ms));
+    }
+    return ready;
+}
+
+const char *ha_runtime_state_name(HaRuntimeState state)
+{
+    switch (state) {
+    case HaRuntimeState::NotConfigured:
+        return "not_configured";
+    case HaRuntimeState::Configured:
+        return "configured";
+    case HaRuntimeState::WaitingNetwork:
+        return "waiting_network";
+    case HaRuntimeState::Connecting:
+        return "connecting";
+    case HaRuntimeState::Connected:
+        return "connected";
+    case HaRuntimeState::Disconnected:
+        return "disconnected";
+    case HaRuntimeState::Error:
+        return "error";
+    }
+    return "unknown";
+}
+
+void ha_runtime_clear_ws_locked()
+{
+    g_ha_runtime.ws_connected = false;
+    g_ha_runtime.ws_authenticated = false;
+    g_ha_runtime.ws_subscribed = false;
+}
+
+void ha_runtime_set_state(HaRuntimeState state)
+{
+    const int64_t now_us = esp_timer_get_time();
+    portENTER_CRITICAL(&g_ha_runtime_lock);
+    g_ha_runtime.state = state;
+    if (state != HaRuntimeState::Connecting && state != HaRuntimeState::Connected) {
+        ha_runtime_clear_ws_locked();
+    }
+    if (state != HaRuntimeState::Connected) {
+        g_ha_runtime.connected_at_us = 0;
+    }
+    g_ha_runtime.updated_at_us = now_us;
+    portEXIT_CRITICAL(&g_ha_runtime_lock);
+}
+
+void ha_runtime_set_ws_connected(bool connected)
+{
+    const int64_t now_us = esp_timer_get_time();
+    portENTER_CRITICAL(&g_ha_runtime_lock);
+    g_ha_runtime.ws_connected = connected;
+    if (connected) {
+        g_ha_runtime.state = HaRuntimeState::Connecting;
+        g_ha_runtime.ws_authenticated = false;
+        g_ha_runtime.ws_subscribed = false;
+    } else {
+        ha_runtime_clear_ws_locked();
+        if (g_ha_runtime.state == HaRuntimeState::Connecting ||
+            g_ha_runtime.state == HaRuntimeState::Connected) {
+            g_ha_runtime.state = HaRuntimeState::Disconnected;
+        }
+        g_ha_runtime.connected_at_us = 0;
+    }
+    g_ha_runtime.updated_at_us = now_us;
+    portEXIT_CRITICAL(&g_ha_runtime_lock);
+}
+
+void ha_runtime_set_ws_authenticated(bool authenticated)
+{
+    const int64_t now_us = esp_timer_get_time();
+    portENTER_CRITICAL(&g_ha_runtime_lock);
+    g_ha_runtime.ws_authenticated = authenticated;
+    if (!authenticated) {
+        g_ha_runtime.ws_subscribed = false;
+        g_ha_runtime.state = HaRuntimeState::Error;
+        g_ha_runtime.connected_at_us = 0;
+    }
+    g_ha_runtime.updated_at_us = now_us;
+    portEXIT_CRITICAL(&g_ha_runtime_lock);
+}
+
+void ha_runtime_set_ws_subscribed(bool subscribed)
+{
+    const int64_t now_us = esp_timer_get_time();
+    portENTER_CRITICAL(&g_ha_runtime_lock);
+    g_ha_runtime.ws_subscribed = subscribed;
+    if (subscribed && g_ha_runtime.ws_connected && g_ha_runtime.ws_authenticated) {
+        g_ha_runtime.state = HaRuntimeState::Connected;
+        g_ha_runtime.connected_at_us = now_us;
+    } else if (!subscribed) {
+        g_ha_runtime.state = HaRuntimeState::Error;
+        g_ha_runtime.connected_at_us = 0;
+    }
+    g_ha_runtime.updated_at_us = now_us;
+    portEXIT_CRITICAL(&g_ha_runtime_lock);
+}
+
+void ha_runtime_mark_error()
+{
+    const int64_t now_us = esp_timer_get_time();
+    portENTER_CRITICAL(&g_ha_runtime_lock);
+    g_ha_runtime.state = HaRuntimeState::Error;
+    ++g_ha_runtime.ws_errors;
+    g_ha_runtime.connected_at_us = 0;
+    g_ha_runtime.updated_at_us = now_us;
+    portEXIT_CRITICAL(&g_ha_runtime_lock);
+}
+
+void ha_runtime_record_ws_message()
+{
+    const int64_t now_us = esp_timer_get_time();
+    portENTER_CRITICAL(&g_ha_runtime_lock);
+    g_ha_runtime.last_ws_message_us = now_us;
+    g_ha_runtime.updated_at_us = now_us;
+    portEXIT_CRITICAL(&g_ha_runtime_lock);
+}
+
+void ha_runtime_record_ws_event(bool report_sent)
+{
+    const int64_t now_us = esp_timer_get_time();
+    portENTER_CRITICAL(&g_ha_runtime_lock);
+    ++g_ha_runtime.ws_events;
+    if (report_sent) {
+        ++g_ha_runtime.ws_reports;
+    }
+    g_ha_runtime.last_ws_event_us = now_us;
+    g_ha_runtime.updated_at_us = now_us;
+    portEXIT_CRITICAL(&g_ha_runtime_lock);
+}
+
+void ha_runtime_record_parse_error()
+{
+    const int64_t now_us = esp_timer_get_time();
+    portENTER_CRITICAL(&g_ha_runtime_lock);
+    ++g_ha_runtime.ws_parse_errors;
+    g_ha_runtime.updated_at_us = now_us;
+    portEXIT_CRITICAL(&g_ha_runtime_lock);
+}
+
+HaRuntimeStatus ha_runtime_snapshot()
+{
+    HaRuntimeStatus snapshot;
+    portENTER_CRITICAL(&g_ha_runtime_lock);
+    snapshot = g_ha_runtime;
+    portEXIT_CRITICAL(&g_ha_runtime_lock);
+    return snapshot;
 }
 
 void web_log_append(const char *line)
@@ -1639,6 +1947,582 @@ bool cjson_string_field(const cJSON *object, const char *key, std::string *value
     }
     *value = item->valuestring;
     return true;
+}
+
+std::string bytes_to_hex_exact(const uint8_t *data, size_t size)
+{
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.resize(size * 2);
+    for (size_t i = 0; i < size; ++i) {
+        out[i * 2] = kHex[(data[i] >> 4) & 0x0f];
+        out[i * 2 + 1] = kHex[data[i] & 0x0f];
+    }
+    return out;
+}
+
+int hex_value(char ch)
+{
+    if (ch >= '0' && ch <= '9') {
+        return ch - '0';
+    }
+    if (ch >= 'a' && ch <= 'f') {
+        return ch - 'a' + 10;
+    }
+    if (ch >= 'A' && ch <= 'F') {
+        return ch - 'A' + 10;
+    }
+    return -1;
+}
+
+bool hex_to_bytes(const std::string &hex, std::vector<uint8_t> *bytes)
+{
+    if (bytes == nullptr || hex.size() % 2 != 0) {
+        return false;
+    }
+
+    std::vector<uint8_t> out;
+    out.resize(hex.size() / 2);
+    for (size_t i = 0; i < out.size(); ++i) {
+        const int high = hex_value(hex[i * 2]);
+        const int low = hex_value(hex[i * 2 + 1]);
+        if (high < 0 || low < 0) {
+            return false;
+        }
+        out[i] = static_cast<uint8_t>((high << 4) | low);
+    }
+
+    *bytes = std::move(out);
+    return true;
+}
+
+std::string random_hex(size_t byte_count)
+{
+    std::vector<uint8_t> bytes(byte_count);
+    esp_fill_random(bytes.data(), bytes.size());
+    return bytes_to_hex_exact(bytes.data(), bytes.size());
+}
+
+bool constant_time_equals(const uint8_t *a, const uint8_t *b, size_t size)
+{
+    uint8_t diff = 0;
+    for (size_t i = 0; i < size; ++i) {
+        diff |= static_cast<uint8_t>(a[i] ^ b[i]);
+    }
+    return diff == 0;
+}
+
+bool derive_password_hash(const std::string &password,
+                          const std::vector<uint8_t> &salt,
+                          uint32_t iterations,
+                          std::array<uint8_t, kAuthHashBytes> *hash)
+{
+    if (hash == nullptr || password.empty() || salt.empty() || iterations == 0) {
+        return false;
+    }
+
+    const int result = mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA256,
+                                                     reinterpret_cast<const unsigned char *>(password.data()),
+                                                     password.size(),
+                                                     salt.data(),
+                                                     salt.size(),
+                                                     iterations,
+                                                     hash->size(),
+                                                     hash->data());
+    if (result != 0) {
+        ESP_LOGW(kTag, "PBKDF2 failed: %d", result);
+        return false;
+    }
+    return true;
+}
+
+uint32_t read_nvs_u32(const char *ns, const char *key, uint32_t fallback = 0, bool *found = nullptr)
+{
+    if (found != nullptr) {
+        *found = false;
+    }
+
+    nvs_handle_t handle = 0;
+    esp_err_t err = nvs_open(ns, NVS_READONLY, &handle);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        return fallback;
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(kTag, "failed to open NVS namespace %s: %s", ns, esp_err_to_name(err));
+        return fallback;
+    }
+
+    uint32_t value = fallback;
+    err = nvs_get_u32(handle, key, &value);
+    nvs_close(handle);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        return fallback;
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(kTag, "failed to read NVS key %s/%s: %s", ns, key, esp_err_to_name(err));
+        return fallback;
+    }
+
+    if (found != nullptr) {
+        *found = true;
+    }
+    return value;
+}
+
+AuthConfig read_auth_config()
+{
+    AuthConfig config;
+    bool salt_found = false;
+    bool hash_found = false;
+    bool iterations_found = false;
+    config.salt_hex = read_nvs_string(kAuthNvsNamespace, kAuthSaltKey, {}, &salt_found);
+    config.hash_hex = read_nvs_string(kAuthNvsNamespace, kAuthHashKey, {}, &hash_found);
+    config.iterations = read_nvs_u32(kAuthNvsNamespace,
+                                     kAuthIterationsKey,
+                                     kAuthPbkdf2Iterations,
+                                     &iterations_found);
+    if (!iterations_found || config.iterations == 0) {
+        config.iterations = kAuthPbkdf2Iterations;
+    }
+    config.configured = salt_found &&
+                        hash_found &&
+                        config.salt_hex.size() == kAuthSaltBytes * 2 &&
+                        config.hash_hex.size() == kAuthHashBytes * 2;
+    return config;
+}
+
+bool auth_password_policy_ok(const std::string &password, std::string *error)
+{
+    if (password.size() < kAuthPasswordMinLength) {
+        set_error(error, "password must be at least 8 characters");
+        return false;
+    }
+    if (password.size() > kAuthPasswordMaxLength) {
+        set_error(error, "password must be 128 characters or less");
+        return false;
+    }
+    return true;
+}
+
+esp_err_t save_admin_password(const std::string &password)
+{
+    std::string policy_error;
+    if (!auth_password_policy_ok(password, &policy_error)) {
+        ESP_LOGW(kTag, "refusing to save admin password: %s", policy_error.c_str());
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    std::vector<uint8_t> salt(kAuthSaltBytes);
+    esp_fill_random(salt.data(), salt.size());
+    std::array<uint8_t, kAuthHashBytes> hash = {};
+    if (!derive_password_hash(password, salt, kAuthPbkdf2Iterations, &hash)) {
+        return ESP_FAIL;
+    }
+
+    nvs_handle_t handle = 0;
+    esp_err_t err = nvs_open(kAuthNvsNamespace, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(kTag, "failed to open auth NVS namespace: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    const std::string salt_hex = bytes_to_hex_exact(salt.data(), salt.size());
+    const std::string hash_hex = bytes_to_hex_exact(hash.data(), hash.size());
+    err = nvs_set_str(handle, kAuthSaltKey, salt_hex.c_str());
+    if (err == ESP_OK) {
+        err = nvs_set_str(handle, kAuthHashKey, hash_hex.c_str());
+    }
+    if (err == ESP_OK) {
+        err = nvs_set_u32(handle, kAuthIterationsKey, kAuthPbkdf2Iterations);
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+
+    if (err != ESP_OK) {
+        ESP_LOGE(kTag, "failed to save auth config: %s", esp_err_to_name(err));
+    }
+    return err;
+}
+
+bool verify_admin_password(const std::string &password)
+{
+    const AuthConfig config = read_auth_config();
+    if (!config.configured) {
+        return false;
+    }
+
+    std::vector<uint8_t> salt;
+    std::vector<uint8_t> expected_hash;
+    if (!hex_to_bytes(config.salt_hex, &salt) ||
+        !hex_to_bytes(config.hash_hex, &expected_hash) ||
+        expected_hash.size() != kAuthHashBytes) {
+        return false;
+    }
+
+    std::array<uint8_t, kAuthHashBytes> actual_hash = {};
+    if (!derive_password_hash(password, salt, config.iterations, &actual_hash)) {
+        return false;
+    }
+
+    return constant_time_equals(actual_hash.data(), expected_hash.data(), expected_hash.size());
+}
+
+std::string request_header_string(httpd_req_t *req, const char *key, size_t max_size = 1024)
+{
+    const size_t value_len = httpd_req_get_hdr_value_len(req, key);
+    if (value_len == 0 || value_len > max_size) {
+        return {};
+    }
+
+    std::vector<char> value(value_len + 1);
+    if (httpd_req_get_hdr_value_str(req, key, value.data(), value.size()) != ESP_OK) {
+        return {};
+    }
+    return std::string(value.data());
+}
+
+std::string cookie_value(const std::string &cookie_header, const std::string &name)
+{
+    size_t pos = 0;
+    while (pos < cookie_header.size()) {
+        while (pos < cookie_header.size() && (cookie_header[pos] == ' ' || cookie_header[pos] == ';')) {
+            ++pos;
+        }
+
+        const size_t end = cookie_header.find(';', pos);
+        const std::string part = cookie_header.substr(pos, end == std::string::npos ? std::string::npos : end - pos);
+        const size_t eq = part.find('=');
+        if (eq != std::string::npos && part.substr(0, eq) == name) {
+            return part.substr(eq + 1);
+        }
+
+        if (end == std::string::npos) {
+            break;
+        }
+        pos = end + 1;
+    }
+    return {};
+}
+
+std::string session_token_from_request(httpd_req_t *req)
+{
+    return cookie_value(request_header_string(req, "Cookie", 2048), kAuthSessionCookieName);
+}
+
+std::string auth_token_preview(const std::string &token)
+{
+    if (token.empty()) {
+        return "none";
+    }
+    if (token.size() <= 8) {
+        return token;
+    }
+    return token.substr(0, 8) + "...";
+}
+
+std::string session_cookie_header_value(const std::string &token)
+{
+    return std::string(kAuthSessionCookieName) + "=" + token +
+           "; Max-Age=86400; Path=/; HttpOnly; SameSite=Strict";
+}
+
+const char *clear_session_cookie_header_value()
+{
+    return "zm_session=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict";
+}
+
+void auth_sessions_cleanup_locked(int64_t now_us)
+{
+    for (AuthSession &session : g_auth_sessions) {
+        if (session.active && session.expires_at_us <= now_us) {
+            session = {};
+        }
+    }
+}
+
+size_t active_auth_session_count()
+{
+    size_t count = 0;
+    const int64_t now_us = esp_timer_get_time();
+    if (g_auth_lock != nullptr) {
+        xSemaphoreTake(g_auth_lock, portMAX_DELAY);
+    }
+    auth_sessions_cleanup_locked(now_us);
+    for (const AuthSession &session : g_auth_sessions) {
+        if (session.active) {
+            ++count;
+        }
+    }
+    if (g_auth_lock != nullptr) {
+        xSemaphoreGive(g_auth_lock);
+    }
+    return count;
+}
+
+AuthSessionView create_auth_session()
+{
+    AuthSessionView view;
+    view.authenticated = true;
+    view.token = random_hex(kAuthSessionTokenBytes);
+    view.csrf_token = random_hex(kAuthCsrfTokenBytes);
+    view.expires_at_us = esp_timer_get_time() + kAuthSessionMaxAgeUs;
+    const std::string cookie_header = session_cookie_header_value(view.token);
+
+    if (g_auth_lock != nullptr) {
+        xSemaphoreTake(g_auth_lock, portMAX_DELAY);
+    }
+    auth_sessions_cleanup_locked(esp_timer_get_time());
+    AuthSession *slot = nullptr;
+    for (AuthSession &session : g_auth_sessions) {
+        if (!session.active) {
+            slot = &session;
+            break;
+        }
+    }
+    if (slot == nullptr) {
+        slot = &g_auth_sessions[0];
+        for (AuthSession &session : g_auth_sessions) {
+            if (session.expires_at_us < slot->expires_at_us) {
+                slot = &session;
+            }
+        }
+    }
+    slot->active = true;
+    slot->token = view.token;
+    slot->csrf_token = view.csrf_token;
+    slot->cookie_header = cookie_header;
+    slot->expires_at_us = view.expires_at_us;
+    if (g_auth_lock != nullptr) {
+        xSemaphoreGive(g_auth_lock);
+    }
+
+    return view;
+}
+
+AuthSessionView auth_session_from_token(const std::string &token)
+{
+    AuthSessionView view;
+    if (token.empty()) {
+        return view;
+    }
+
+    const int64_t now_us = esp_timer_get_time();
+    if (g_auth_lock != nullptr) {
+        xSemaphoreTake(g_auth_lock, portMAX_DELAY);
+    }
+    auth_sessions_cleanup_locked(now_us);
+    for (AuthSession &session : g_auth_sessions) {
+        if (session.active && session.token == token) {
+            session.expires_at_us = now_us + kAuthSessionMaxAgeUs;
+            view.authenticated = true;
+            view.token = session.token;
+            view.csrf_token = session.csrf_token;
+            view.expires_at_us = session.expires_at_us;
+            break;
+        }
+    }
+    if (g_auth_lock != nullptr) {
+        xSemaphoreGive(g_auth_lock);
+    }
+
+    return view;
+}
+
+AuthSessionView auth_session_from_request(httpd_req_t *req)
+{
+    return auth_session_from_token(session_token_from_request(req));
+}
+
+esp_err_t set_session_cookie_header(httpd_req_t *req, const AuthSessionView &session)
+{
+    if (req == nullptr || session.token.empty()) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    esp_err_t err = ESP_ERR_NOT_FOUND;
+    if (g_auth_lock != nullptr) {
+        xSemaphoreTake(g_auth_lock, portMAX_DELAY);
+    }
+    for (AuthSession &stored : g_auth_sessions) {
+        if (stored.active && stored.token == session.token) {
+            if (stored.cookie_header.empty()) {
+                stored.cookie_header = session_cookie_header_value(stored.token);
+            }
+            err = httpd_resp_set_hdr(req, "Set-Cookie", stored.cookie_header.c_str());
+            break;
+        }
+    }
+    if (g_auth_lock != nullptr) {
+        xSemaphoreGive(g_auth_lock);
+    }
+
+    if (err != ESP_OK) {
+        ESP_LOGW(kTag, "failed to attach auth session cookie: session=%s err=%s",
+                 auth_token_preview(session.token).c_str(),
+                 esp_err_to_name(err));
+    }
+    return err;
+}
+
+void destroy_auth_session(httpd_req_t *req)
+{
+    const std::string token = session_token_from_request(req);
+    if (token.empty()) {
+        return;
+    }
+
+    if (g_auth_lock != nullptr) {
+        xSemaphoreTake(g_auth_lock, portMAX_DELAY);
+    }
+    for (AuthSession &session : g_auth_sessions) {
+        if (session.active && session.token == token) {
+            session = {};
+            break;
+        }
+    }
+    if (g_auth_lock != nullptr) {
+        xSemaphoreGive(g_auth_lock);
+    }
+}
+
+bool auth_login_locked(uint32_t *remaining_seconds)
+{
+    const int64_t now_us = esp_timer_get_time();
+    bool locked = false;
+    int64_t until_us = 0;
+    if (g_auth_lock != nullptr) {
+        xSemaphoreTake(g_auth_lock, portMAX_DELAY);
+    }
+    if (g_auth_login_locked_until_us > now_us) {
+        locked = true;
+        until_us = g_auth_login_locked_until_us;
+    }
+    if (g_auth_lock != nullptr) {
+        xSemaphoreGive(g_auth_lock);
+    }
+
+    if (remaining_seconds != nullptr) {
+        *remaining_seconds = locked ? static_cast<uint32_t>((until_us - now_us + 999999LL) / 1000000LL) : 0;
+    }
+    return locked;
+}
+
+void auth_record_login_result(bool success)
+{
+    if (g_auth_lock != nullptr) {
+        xSemaphoreTake(g_auth_lock, portMAX_DELAY);
+    }
+    if (success) {
+        g_auth_failed_login_count = 0;
+        g_auth_login_locked_until_us = 0;
+    } else {
+        ++g_auth_failed_login_count;
+        if (g_auth_failed_login_count >= kAuthMaxFailedLogins) {
+            g_auth_login_locked_until_us = esp_timer_get_time() + kAuthLoginLockoutUs;
+            g_auth_failed_login_count = 0;
+        }
+    }
+    if (g_auth_lock != nullptr) {
+        xSemaphoreGive(g_auth_lock);
+    }
+}
+
+bool parse_password_json(const std::string &body, std::string *password, std::string *error)
+{
+    cJSON *root = cJSON_ParseWithLength(body.c_str(), body.size());
+    if (root == nullptr) {
+        set_error(error, "request JSON is invalid");
+        return false;
+    }
+    if (!cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        set_error(error, "request must be an object");
+        return false;
+    }
+
+    bool present = false;
+    std::string parsed;
+    if (!cjson_string_field(root, "password", &parsed, &present) || !present) {
+        cJSON_Delete(root);
+        set_error(error, "password is required");
+        return false;
+    }
+
+    cJSON_Delete(root);
+    *password = parsed;
+    return true;
+}
+
+std::string auth_status_json(const AuthConfig &config, const AuthSessionView &session)
+{
+    std::string body = "{\"ok\":true,\"configured\":";
+    body += config.configured ? "true" : "false";
+    body += ",\"authenticated\":";
+    body += session.authenticated ? "true" : "false";
+    body += ",\"passwordMinLength\":";
+    body += std::to_string(kAuthPasswordMinLength);
+    body += ",\"csrfToken\":";
+    if (session.authenticated) {
+        body += "\"";
+        body += zigbee_mirror::json_escape(session.csrf_token);
+        body += "\"";
+    } else {
+        body += "null";
+    }
+    body += "}";
+    return body;
+}
+
+esp_err_t require_authenticated(httpd_req_t *req)
+{
+    if (!read_auth_config().configured) {
+        httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "admin setup required");
+        return ESP_FAIL;
+    }
+
+    const std::string token = session_token_from_request(req);
+    const AuthSessionView session = auth_session_from_token(token);
+    if (!session.authenticated) {
+        ESP_LOGW(kTag, "auth required: uri=%s reason=%s token=%s active_sessions=%u",
+                 req != nullptr && req->uri != nullptr ? req->uri : "?",
+                 token.empty() ? "missing_cookie" : "unknown_session",
+                 auth_token_preview(token).c_str(),
+                 static_cast<unsigned>(active_auth_session_count()));
+        httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "authentication required");
+        return ESP_FAIL;
+    }
+
+    return ESP_OK;
+}
+
+esp_err_t require_csrf(httpd_req_t *req)
+{
+    const AuthSessionView session = auth_session_from_request(req);
+    if (!session.authenticated) {
+        httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "authentication required");
+        return ESP_FAIL;
+    }
+
+    const std::string csrf_header = request_header_string(req, kAuthCsrfHeaderName, 256);
+    if (csrf_header.empty() || csrf_header != session.csrf_token) {
+        httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "CSRF token required");
+        return ESP_FAIL;
+    }
+
+    return ESP_OK;
+}
+
+esp_err_t require_api_auth(httpd_req_t *req, bool csrf = false)
+{
+    if (require_authenticated(req) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    if (csrf && require_csrf(req) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    return ESP_OK;
 }
 
 bool apply_network_config_json(const std::string &json, NetworkConfig *config, std::string *error)
@@ -3549,7 +4433,7 @@ bool mapping_supports_onoff_state_report(const zigbee_mirror::Mapping &mapping)
 
 bool ha_state_sync_transport_ready()
 {
-    return g_eth.link_up && g_h2_uart.installed && read_h2_link_transport() == kH2LinkTransportUartGpio;
+    return ethernet_ipv4_ready() && g_h2_uart.installed && read_h2_link_transport() == kH2LinkTransportUartGpio;
 }
 
 bool ha_state_is_available(const zigbee_mirror::HaState &state)
@@ -3773,6 +4657,7 @@ void ha_ws_context_mark_parse_error(HaStateSyncContext *context)
         return;
     }
     ++context->ws_parse_errors;
+    ha_runtime_record_parse_error();
 }
 
 void ha_ws_send_text(esp_websocket_client_handle_t client,
@@ -3795,6 +4680,7 @@ void ha_ws_send_text(esp_websocket_client_handle_t client,
                 context->ws_failed = true;
             }
         }
+        ha_runtime_mark_error();
     }
 }
 
@@ -3820,6 +4706,7 @@ void ha_ws_process_message(HaStateSyncContext *context,
             context->last_ws_message_us = esp_timer_get_time();
         }
     }
+    ha_runtime_record_ws_message();
 
     switch (message.type) {
     case zigbee_mirror::HaWsMessageType::AuthRequired: {
@@ -3833,6 +4720,7 @@ void ha_ws_process_message(HaStateSyncContext *context,
             context->ws_authenticated = true;
             context->ws_failed = false;
         }
+        ha_runtime_set_ws_authenticated(true);
         const std::string subscribe = zigbee_mirror::ha_subscribe_state_changed_message(kHaWsSubscribeStateChangedId);
         ha_ws_send_text(client, context, subscribe, "state_changed subscription");
         break;
@@ -3842,6 +4730,7 @@ void ha_ws_process_message(HaStateSyncContext *context,
         if (guard.take(1000)) {
             context->ws_failed = true;
         }
+        ha_runtime_set_ws_authenticated(false);
         ESP_LOGW(kTag,
                  "HA WebSocket authentication failed: %s",
                  message.message.empty() ? "(no message)" : message.message.c_str());
@@ -3855,6 +4744,7 @@ void ha_ws_process_message(HaStateSyncContext *context,
                 context->ws_failed = !message.success;
                 context->initial_sync_requested = message.success;
             }
+            ha_runtime_set_ws_subscribed(message.success);
             if (message.success) {
                 ESP_LOGI(kTag, "HA WebSocket state_changed subscription active");
             } else {
@@ -3864,7 +4754,7 @@ void ha_ws_process_message(HaStateSyncContext *context,
             }
         }
         break;
-    case zigbee_mirror::HaWsMessageType::StateChanged:
+    case zigbee_mirror::HaWsMessageType::StateChanged: {
         if (message.event_type != "state_changed" || !message.has_state) {
             break;
         }
@@ -3875,13 +4765,16 @@ void ha_ws_process_message(HaStateSyncContext *context,
                 context->last_ws_event_us = esp_timer_get_time();
             }
         }
-        if (sync_ha_state_to_h2(context, message.state, "HA WebSocket")) {
+        const bool report_sent = sync_ha_state_to_h2(context, message.state, "HA WebSocket");
+        ha_runtime_record_ws_event(report_sent);
+        if (report_sent) {
             SemaphoreLockGuard guard(context->lock);
             if (guard.take(1000)) {
                 ++context->ws_reports;
             }
         }
         break;
+    }
     case zigbee_mirror::HaWsMessageType::Unknown:
         break;
     }
@@ -3899,14 +4792,17 @@ void ha_ws_event_handler(void *handler_args,
     switch (event_id) {
     case WEBSOCKET_EVENT_CONNECTED:
         ha_ws_context_set_connected(context, true);
+        ha_runtime_set_ws_connected(true);
         ESP_LOGI(kTag, "HA WebSocket connected");
         break;
     case WEBSOCKET_EVENT_DISCONNECTED:
         ha_ws_context_set_connected(context, false);
+        ha_runtime_set_ws_connected(false);
         ESP_LOGW(kTag, "HA WebSocket disconnected");
         break;
     case WEBSOCKET_EVENT_CLOSED:
         ha_ws_context_set_connected(context, false);
+        ha_runtime_set_ws_connected(false);
         ESP_LOGW(kTag, "HA WebSocket closed");
         break;
     case WEBSOCKET_EVENT_ERROR:
@@ -3916,6 +4812,7 @@ void ha_ws_event_handler(void *handler_args,
                 context->ws_failed = true;
             }
         }
+        ha_runtime_mark_error();
         if (data != nullptr && data->error_handle.esp_transport_sock_errno != 0) {
             ESP_LOGW(kTag,
                      "HA WebSocket error: errno=%d tls=%s stack=%d flags=%d handshake=%d",
@@ -4133,10 +5030,20 @@ void ha_state_monitor_task(void *arg)
             if (!error.empty()) {
                 ESP_LOGW(kTag, "HA state monitor skipped invalid mappings: %s", error.c_str());
             }
+            ha_runtime_set_state(ha_config_ready(context.config)
+                                     ? HaRuntimeState::Configured
+                                     : HaRuntimeState::NotConfigured);
             vSemaphoreDelete(context.lock);
             vTaskDelay(pdMS_TO_TICKS(5000));
             continue;
         }
+        ha_runtime_set_state(HaRuntimeState::WaitingNetwork);
+        if (!wait_for_ethernet_ipv4_ready("HA state monitor", kHaStateNetworkReadyWaitMs)) {
+            vSemaphoreDelete(context.lock);
+            vTaskDelay(pdMS_TO_TICKS(2000));
+            continue;
+        }
+        ha_runtime_set_state(HaRuntimeState::Connecting);
 
         std::string ws_uri;
         std::string ws_headers;
@@ -4146,7 +5053,12 @@ void ha_state_monitor_task(void *arg)
                                                                          &ws_headers,
                                                                          &ws_cert_common_name);
         if (client == nullptr) {
-            poll_ha_state_once(&context, "HA fallback poll");
+            ha_runtime_mark_error();
+            if (ethernet_ipv4_ready()) {
+                poll_ha_state_once(&context, "HA fallback poll");
+            } else {
+                ESP_LOGI(kTag, "HA fallback poll skipped: Ethernet IPv4 is not ready");
+            }
             vSemaphoreDelete(context.lock);
             vTaskDelay(pdMS_TO_TICKS(10000));
             continue;
@@ -4156,7 +5068,7 @@ void ha_state_monitor_task(void *arg)
         while (true) {
             const zigbee_mirror::BridgeConfig latest_config = read_bridge_config();
             if (!bridge_config_identity_matches(context.config, latest_config) ||
-                !g_eth.link_up ||
+                !ethernet_ipv4_ready() ||
                 !ha_config_ready(latest_config)) {
                 break;
             }
@@ -4992,6 +5904,109 @@ esp_err_t send_json(httpd_req_t *req, const char *body)
     return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
 }
 
+esp_err_t auth_status_handler(httpd_req_t *req)
+{
+    const AuthConfig config = read_auth_config();
+    const AuthSessionView session = config.configured ? auth_session_from_request(req) : AuthSessionView{};
+    const std::string body = auth_status_json(config, session);
+    return send_json(req, body.c_str());
+}
+
+esp_err_t auth_setup_handler(httpd_req_t *req)
+{
+    if (read_auth_config().configured) {
+        httpd_resp_set_status(req, "409 Conflict");
+        httpd_resp_sendstr(req, "admin password is already configured");
+        return ESP_OK;
+    }
+
+    std::string body;
+    if (read_request_body(req, kSmallJsonBodyLimit, &body) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
+    std::string password;
+    std::string error;
+    if (!parse_password_json(body, &password, &error) ||
+        !auth_password_policy_ok(password, &error)) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, error.c_str());
+        return ESP_FAIL;
+    }
+
+    const esp_err_t err = save_admin_password(password);
+    if (err != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, esp_err_to_name(err));
+        return ESP_FAIL;
+    }
+
+    auth_record_login_result(true);
+    const AuthSessionView session = create_auth_session();
+    if (set_session_cookie_header(req, session) != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "failed to create session cookie");
+        return ESP_FAIL;
+    }
+    ESP_LOGI(kTag, "admin password configured; session opened token=%s active_sessions=%u",
+             auth_token_preview(session.token).c_str(),
+             static_cast<unsigned>(active_auth_session_count()));
+    const std::string response = auth_status_json(read_auth_config(), session);
+    return send_json(req, response.c_str());
+}
+
+esp_err_t auth_login_handler(httpd_req_t *req)
+{
+    if (!read_auth_config().configured) {
+        httpd_resp_set_status(req, "409 Conflict");
+        httpd_resp_sendstr(req, "admin setup required");
+        return ESP_OK;
+    }
+
+    uint32_t remaining_seconds = 0;
+    if (auth_login_locked(&remaining_seconds)) {
+        httpd_resp_set_status(req, "429 Too Many Requests");
+        const std::string message = "too many failed login attempts; retry in " +
+                                    std::to_string(remaining_seconds) + " seconds";
+        httpd_resp_sendstr(req, message.c_str());
+        return ESP_OK;
+    }
+
+    std::string body;
+    if (read_request_body(req, kSmallJsonBodyLimit, &body) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
+    std::string password;
+    std::string error;
+    if (!parse_password_json(body, &password, &error)) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, error.c_str());
+        return ESP_FAIL;
+    }
+
+    if (!verify_admin_password(password)) {
+        auth_record_login_result(false);
+        httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "invalid password");
+        return ESP_FAIL;
+    }
+
+    auth_record_login_result(true);
+    const AuthSessionView session = create_auth_session();
+    if (set_session_cookie_header(req, session) != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "failed to create session cookie");
+        return ESP_FAIL;
+    }
+    ESP_LOGI(kTag, "auth login ok: token=%s active_sessions=%u",
+             auth_token_preview(session.token).c_str(),
+             static_cast<unsigned>(active_auth_session_count()));
+    const std::string response = auth_status_json(read_auth_config(), session);
+    return send_json(req, response.c_str());
+}
+
+esp_err_t auth_logout_handler(httpd_req_t *req)
+{
+    destroy_auth_session(req);
+    httpd_resp_set_hdr(req, "Set-Cookie", clear_session_cookie_header_value());
+    return send_json(req, "{\"ok\":true,\"authenticated\":false}");
+}
+
 esp_err_t index_handler(httpd_req_t *req)
 {
     const web_assets::Asset *asset = web_assets::find(req->uri);
@@ -5070,10 +6085,20 @@ std::string web_logs_response_json(uint32_t since_sequence, size_t limit)
 {
     uint32_t last_sequence = 0;
     const std::vector<WebLogSnapshotEntry> entries = web_log_snapshot(since_sequence, limit, &last_sequence);
+    uint32_t active_streams = 0;
+    portENTER_CRITICAL(&g_web_log_lock);
+    active_streams = g_web_log_sse_clients;
+    portEXIT_CRITICAL(&g_web_log_lock);
 
     std::string body;
-    body.reserve(128 + entries.size() * 448);
-    body += "{\"ok\":true,\"capacity\":";
+    body.reserve(192 + entries.size() * 448);
+    body += "{\"ok\":true,\"sinkEnabled\":";
+    body += kWebLogSinkEnabled ? "true" : "false";
+    body += ",\"sinkInstalled\":";
+    body += g_web_log_sink_installed ? "true" : "false";
+    body += ",\"activeStreams\":";
+    body += std::to_string(active_streams);
+    body += ",\"capacity\":";
     body += std::to_string(kWebLogCapacity);
     body += ",\"count\":";
     body += std::to_string(entries.size());
@@ -5121,9 +6146,15 @@ void p4_logs_sse_task(void *arg)
 
         uint32_t last_sequence = 0;
         web_log_snapshot(0, 0, &last_sequence);
+        std::string hello = "{\"ok\":true,\"sinkEnabled\":";
+        hello += kWebLogSinkEnabled ? "true" : "false";
+        hello += ",\"sinkInstalled\":";
+        hello += g_web_log_sink_installed ? "true" : "false";
+        hello += ",\"lastSequence\":";
+        hello += std::to_string(last_sequence);
+        hello += "}";
         err = send_sse_chunk(req,
-                             web_log_sse_event("hello",
-                                               "{\"ok\":true,\"lastSequence\":" + std::to_string(last_sequence) + "}"));
+                             web_log_sse_event("hello", hello));
     }
 
     const uint32_t started_ms = p4_uptime_ms();
@@ -5178,6 +6209,10 @@ void p4_logs_sse_task(void *arg)
 
 esp_err_t p4_logs_get_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     const uint32_t since_sequence = query_u32_or(req, "since", 0);
     const uint32_t requested_limit = query_u32_or(req, "limit", 120);
     const size_t limit = std::min(static_cast<size_t>(requested_limit), kWebLogCapacity);
@@ -5187,6 +6222,10 @@ esp_err_t p4_logs_get_handler(httpd_req_t *req)
 
 esp_err_t p4_logs_events_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     const uint32_t query_since = query_u32_or(req, "since", 0);
     const uint32_t last_event_id = request_header_u32_or(req, "Last-Event-ID", 0);
     const uint32_t since_sequence = std::max(query_since, last_event_id);
@@ -5349,6 +6388,10 @@ std::string device_states_response_json(const zigbee_mirror::BridgeConfig &confi
 
 esp_err_t device_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req, req->method != HTTP_GET) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     if (req->method == HTTP_GET) {
         const zigbee_mirror::BridgeConfig config = read_bridge_config();
         const std::string body = device_states_response_json(config);
@@ -5514,6 +6557,7 @@ std::string network_status_json()
 
     esp_netif_ip_info_t ip_info = {};
     const bool has_ipv4 = present && esp_netif_get_ip_info(netif, &ip_info) == ESP_OK && ip_info.ip.addr != 0;
+    const bool ready = g_eth.link_up && has_ipv4;
 
     std::array<uint8_t, 6> mac = g_eth.mac_address;
     bool mac_configured = g_eth.mac_configured;
@@ -5534,6 +6578,8 @@ std::string network_status_json()
            ",\"hostname\":" + json_string_or_null(hostname) + "},"
            "\"ethernet\":{\"started\":" + json_bool(g_eth.started) +
            ",\"linkUp\":" + json_bool(g_eth.link_up) +
+           ",\"ipv4Ready\":" + json_bool(ready) +
+           ",\"readyState\":" + json_string_or_null(ethernet_ready_state()) +
            ",\"mac\":" + json_string_or_null(mac_string) + "},"
            "\"ipv4\":{\"address\":" + (has_ipv4 ? json_string_or_null(ip4_to_string(ip_info.ip)) : "null") +
            ",\"netmask\":" + (has_ipv4 ? json_string_or_null(ip4_to_string(ip_info.netmask)) : "null") +
@@ -5548,20 +6594,50 @@ esp_err_t health_handler(httpd_req_t *req)
     const std::string usb_mode = read_p4_usb_mode();
     const std::string h2_link_transport = read_h2_link_transport();
     const zigbee_mirror::BridgeConfig bridge_config = read_bridge_config();
-    const char *ha_state = bridge_setup_required(bridge_config) ? "not_configured" : "configured";
+    const bool ha_configured = ha_config_ready(bridge_config);
+    const HaRuntimeStatus ha_runtime = ha_runtime_snapshot();
+    const bool ha_runtime_connected = ha_runtime.state == HaRuntimeState::Connected &&
+                                      ha_runtime.ws_connected &&
+                                      ha_runtime.ws_authenticated &&
+                                      ha_runtime.ws_subscribed;
+    std::string ha_state = "not_configured";
+    if (ha_configured) {
+        if (ha_runtime_connected) {
+            ha_state = "connected";
+        } else if (ha_runtime.state == HaRuntimeState::NotConfigured) {
+            ha_state = "configured";
+        } else {
+            ha_state = ha_runtime_state_name(ha_runtime.state);
+        }
+    }
     const std::string body = "{\"ok\":true,"
                              "\"role\":\"p4_host\","
                              "\"firmware\":\"" + std::string(ZM_FIRMWARE_NAME) + "\","
                              "\"version\":\"" + ZM_FIRMWARE_VERSION + "\","
                              "\"deviceName\":\"" + zigbee_mirror::json_escape(bridge_config.device_name) + "\","
-	                             "\"p4UsbMode\":\"" + zigbee_mirror::json_escape(usb_mode) + "\","
-	                             "\"p4UsbActiveMode\":\"" + zigbee_mirror::json_escape(g_usb.active_mode) + "\","
-	                             "\"p4UsbHostInstalled\":" + (g_usb.host_installed ? "true" : "false") + ","
-	                             "\"webLogSinkEnabled\":" + (kWebLogSinkEnabled ? "true" : "false") + ","
-	                             "\"h2LinkTransport\":\"" + zigbee_mirror::json_escape(h2_link_transport) + "\","
-	                             "\"h2Uart\":" + h2_uart_config_to_json() + ","
+                             "\"p4UsbMode\":\"" + zigbee_mirror::json_escape(usb_mode) + "\","
+                             "\"p4UsbActiveMode\":\"" + zigbee_mirror::json_escape(g_usb.active_mode) + "\","
+                             "\"p4UsbHostInstalled\":" + (g_usb.host_installed ? "true" : "false") + ","
+                             "\"webLogSinkEnabled\":" + (kWebLogSinkEnabled ? "true" : "false") + ","
+                             "\"h2LinkTransport\":\"" + zigbee_mirror::json_escape(h2_link_transport) + "\","
+                             "\"h2Uart\":" + h2_uart_config_to_json() + ","
                              + build_metadata_json() + ","
-                             "\"ha\":\"" + ha_state + "\","
+                             "\"ha\":\"" + zigbee_mirror::json_escape(ha_state) + "\","
+                             "\"haRuntime\":{\"configured\":" + json_bool(ha_configured) +
+                             ",\"state\":\"" + zigbee_mirror::json_escape(ha_runtime_state_name(ha_runtime.state)) + "\""
+                             ",\"connected\":" + json_bool(ha_runtime_connected) +
+                             ",\"wsConnected\":" + json_bool(ha_runtime.ws_connected) +
+                             ",\"wsAuthenticated\":" + json_bool(ha_runtime.ws_authenticated) +
+                             ",\"wsSubscribed\":" + json_bool(ha_runtime.ws_subscribed) +
+                             ",\"wsEvents\":" + std::to_string(ha_runtime.ws_events) +
+                             ",\"wsReports\":" + std::to_string(ha_runtime.ws_reports) +
+                             ",\"wsParseErrors\":" + std::to_string(ha_runtime.ws_parse_errors) +
+                             ",\"wsErrors\":" + std::to_string(ha_runtime.ws_errors) +
+                             ",\"updatedUptimeMs\":" + std::to_string(static_cast<unsigned long long>(ha_runtime.updated_at_us / 1000LL)) +
+                             ",\"connectedUptimeMs\":" + std::to_string(static_cast<unsigned long long>(ha_runtime.connected_at_us / 1000LL)) +
+                             ",\"lastMessageUptimeMs\":" + std::to_string(static_cast<unsigned long long>(ha_runtime.last_ws_message_us / 1000LL)) +
+                             ",\"lastEventUptimeMs\":" + std::to_string(static_cast<unsigned long long>(ha_runtime.last_ws_event_us / 1000LL)) +
+                             "},"
                              "\"zigbeeLink\":\"not_connected\"}";
     return send_json(req, body.c_str());
 }
@@ -5574,6 +6650,10 @@ std::string network_response_json(const NetworkConfig &config)
 
 esp_err_t network_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req, req->method != HTTP_GET) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     if (req->method == HTTP_GET) {
         const NetworkConfig config = read_network_config();
         const std::string body = network_response_json(config);
@@ -5645,18 +6725,30 @@ std::string config_backup_response_json()
 
 esp_err_t config_backup_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     const std::string body = config_backup_response_json();
     return send_json(req, body.c_str());
 }
 
 esp_err_t p4_usb_mode_get_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     const std::string body = usb_mode_to_json(read_p4_usb_mode());
     return send_json(req, body.c_str());
 }
 
 esp_err_t p4_usb_mode_put_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req, true) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     std::string body;
     if (read_request_body(req, kSmallJsonBodyLimit, &body) != ESP_OK) {
         return ESP_FAIL;
@@ -5686,12 +6778,20 @@ esp_err_t p4_usb_mode_put_handler(httpd_req_t *req)
 
 esp_err_t h2_link_config_get_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     const std::string body = h2_link_config_to_json(read_h2_link_transport());
     return send_json(req, body.c_str());
 }
 
 esp_err_t h2_link_config_put_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req, true) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     std::string body;
     if (read_request_body(req, kSmallJsonBodyLimit, &body) != ESP_OK) {
         return ESP_FAIL;
@@ -5743,6 +6843,10 @@ bool h2_status_needs_endpoint_resync(const zigbee_mirror::ota_protocol::InfoPayl
 
 esp_err_t h2_status_get_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     const std::string transport = read_h2_link_transport();
     if (transport != kH2LinkTransportUartGpio) {
         const std::string body = h2_status_unavailable_json(transport, "H2 status requires uart_gpio transport");
@@ -5892,6 +6996,10 @@ uint16_t next_zigbee_control_sequence()
 
 esp_err_t zigbee_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req, true) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     if (req->method != HTTP_POST) {
         httpd_resp_send_err(req, HTTPD_405_METHOD_NOT_ALLOWED, "method not allowed");
         return ESP_FAIL;
@@ -6011,6 +7119,10 @@ esp_err_t zigbee_handler(httpd_req_t *req)
 
 esp_err_t p4_usb_devices_get_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     if (!g_usb.host_installed) {
         std::string body = "{\"hostInstalled\":false,"
                            "\"activeMode\":\"" + zigbee_mirror::json_escape(g_usb.active_mode) + "\","
@@ -6090,6 +7202,10 @@ esp_err_t p4_usb_devices_get_handler(httpd_req_t *req)
 
 esp_err_t config_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     const zigbee_mirror::BridgeConfig config = read_bridge_config();
     const std::string json = bridge_config_response_json(config);
     return send_json(req, json.c_str());
@@ -6097,6 +7213,10 @@ esp_err_t config_handler(httpd_req_t *req)
 
 esp_err_t config_put_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req, true) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     std::string body;
     if (read_request_body(req, kConfigJsonBodyLimit, &body) != ESP_OK) {
         return ESP_FAIL;
@@ -6134,6 +7254,10 @@ esp_err_t config_put_handler(httpd_req_t *req)
 
 esp_err_t mappings_put_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req, true) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     std::string body;
     if (read_request_body(req, kConfigJsonBodyLimit, &body) != ESP_OK) {
         return ESP_FAIL;
@@ -6178,6 +7302,10 @@ esp_err_t mappings_put_handler(httpd_req_t *req)
 
 esp_err_t ha_connect_test_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req, true) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     const zigbee_mirror::BridgeConfig config = read_bridge_config();
     const bool configured = ha_config_ready(config);
     HaHttpResult result;
@@ -6242,6 +7370,10 @@ esp_err_t send_ha_entities_response(httpd_req_t *req,
 
 esp_err_t ha_entities_get_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     std::string domain_value;
     const bool has_domain = read_query_value(req, "domain", &domain_value);
     if (!has_domain || domain_value.empty()) {
@@ -6306,6 +7438,10 @@ std::string partition_to_json(const char *name, const esp_partition_t *partition
 
 esp_err_t ota_status_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     const esp_app_desc_t *app = esp_app_get_description();
     const esp_partition_t *running = esp_ota_get_running_partition();
     const esp_partition_t *boot = esp_ota_get_boot_partition();
@@ -6346,7 +7482,10 @@ void schedule_restart(const char *reason)
 
 esp_err_t p4_restart_handler(httpd_req_t *req)
 {
-    (void)req;
+    if (require_api_auth(req, true) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     ESP_LOGI(kTag, "P4 restart requested from web UI");
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -6358,6 +7497,10 @@ esp_err_t p4_restart_handler(httpd_req_t *req)
 
 esp_err_t h2_restart_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req, true) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     const std::string transport = read_h2_link_transport();
     if (transport != kH2LinkTransportUartGpio) {
         ESP_LOGW(kTag, "H2 restart rejected: transport=%s", transport.c_str());
@@ -6430,6 +7573,10 @@ esp_err_t h2_restart_handler(httpd_req_t *req)
 
 esp_err_t h2_firmware_upload_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req, true) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     const std::string transport = read_h2_link_transport();
     if (transport != kH2LinkTransportUartGpio) {
         ESP_LOGW(kTag, "H2 firmware upload rejected: transport=%s", transport.c_str());
@@ -6621,6 +7768,10 @@ esp_err_t h2_firmware_upload_handler(httpd_req_t *req)
 
 esp_err_t p4_ota_upload_handler(httpd_req_t *req)
 {
+    if (require_api_auth(req, true) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
     const esp_partition_t *update_partition = esp_ota_get_next_update_partition(nullptr);
     if (update_partition == nullptr) {
         ESP_LOGE(kTag, "no OTA update partition available");
@@ -6770,6 +7921,10 @@ httpd_handle_t start_http_server()
     };
 
     if (!add_route("/api/health", HTTP_GET, health_handler) ||
+        !add_route("/api/auth/status", HTTP_GET, auth_status_handler) ||
+        !add_route("/api/auth/setup", HTTP_POST, auth_setup_handler) ||
+        !add_route("/api/auth/login", HTTP_POST, auth_login_handler) ||
+        !add_route("/api/auth/logout", HTTP_POST, auth_logout_handler) ||
         !add_route("/api/network", static_cast<httpd_method_t>(HTTP_ANY), network_handler) ||
         !add_route("/api/config", HTTP_GET, config_handler) ||
         !add_route("/api/config", HTTP_PUT, config_put_handler) ||
@@ -6871,19 +8026,23 @@ void eth_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id,
             ESP_LOGI(kTag, "Ethernet link up");
         }
         g_eth.link_up = true;
+        clear_ethernet_ipv4_ready();
         break;
     }
     case ETHERNET_EVENT_DISCONNECTED:
         g_eth.link_up = false;
+        clear_ethernet_ipv4_ready();
         ESP_LOGW(kTag, "Ethernet link down");
         break;
     case ETHERNET_EVENT_START:
         g_eth.started = true;
+        clear_ethernet_ipv4_ready();
         ESP_LOGI(kTag, "Ethernet started");
         break;
     case ETHERNET_EVENT_STOP:
         g_eth.started = false;
         g_eth.link_up = false;
+        clear_ethernet_ipv4_ready();
         ESP_LOGI(kTag, "Ethernet stopped");
         break;
     default:
@@ -6896,6 +8055,12 @@ void got_ip_event_handler(void *arg, esp_event_base_t event_base, int32_t event_
     (void)arg;
     (void)event_base;
     (void)event_id;
+
+    if (event_data == nullptr) {
+        clear_ethernet_ipv4_ready();
+        ESP_LOGW(kTag, "Ethernet IP event without event data");
+        return;
+    }
 
     ip_event_got_ip_t *event = static_cast<ip_event_got_ip_t *>(event_data);
     const esp_netif_ip_info_t *ip_info = &event->ip_info;
@@ -6917,6 +8082,19 @@ void got_ip_event_handler(void *arg, esp_event_base_t event_base, int32_t event_
     if (dns_err != ESP_OK) {
         ESP_LOGW(kTag, "failed to apply configured DNS after IP event: %s", esp_err_to_name(dns_err));
     }
+
+    set_ethernet_ipv4_ready(ip_info->ip);
+}
+
+void lost_ip_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data)
+{
+    (void)arg;
+    (void)event_base;
+    (void)event_id;
+    (void)event_data;
+
+    clear_ethernet_ipv4_ready();
+    ESP_LOGW(kTag, "Ethernet IPv4 lost");
 }
 
 eth_esp32_emac_config_t default_p4_emac_config()
@@ -6945,6 +8123,15 @@ esp_err_t initialise_ethernet()
 {
     ESP_RETURN_ON_ERROR(esp_netif_init(), kTag, "esp_netif_init failed");
 
+    if (g_network_event_group == nullptr) {
+        g_network_event_group = xEventGroupCreate();
+        if (g_network_event_group == nullptr) {
+            ESP_LOGE(kTag, "failed to create network ready event group");
+            return ESP_ERR_NO_MEM;
+        }
+    }
+    clear_ethernet_ipv4_ready();
+
     esp_err_t err = esp_event_loop_create_default();
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
         ESP_LOGE(kTag, "esp_event_loop_create_default failed: %s", esp_err_to_name(err));
@@ -6957,6 +8144,9 @@ esp_err_t initialise_ethernet()
     ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, got_ip_event_handler, nullptr),
                         kTag,
                         "IP event handler registration failed");
+    ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_LOST_IP, lost_ip_event_handler, nullptr),
+                        kTag,
+                        "IP lost event handler registration failed");
 
     esp_netif_config_t netif_config = ESP_NETIF_DEFAULT_ETH();
     g_eth.netif = esp_netif_new(&netif_config);
@@ -7073,13 +8263,14 @@ void p4_debug_heartbeat_task(void *arg)
         const char *idf_version = app != nullptr && app->idf_ver[0] != '\0' ? app->idf_ver : "unknown";
 
         ESP_LOGI(kTag,
-                 "debug heartbeat: usb=%s uptime=%lums fw=%s version=%s build=%s idf=%s activeUsb=%s storedUsb=%s h2Transport=%s usbHost=%s h2Uart=%s uart%d tx=GPIO%d rx=GPIO%d baud=%d lastErr=%s",
+                 "debug heartbeat: usb=%s uptime=%lums fw=%s version=%s build=%s idf=%s net=%s activeUsb=%s storedUsb=%s h2Transport=%s usbHost=%s h2Uart=%s uart%d tx=GPIO%d rx=GPIO%d baud=%d lastErr=%s",
                  usb_serial_jtag_is_connected() ? "connected" : "disconnected",
                  static_cast<unsigned long>(esp_timer_get_time() / 1000ULL),
                  ZM_FIRMWARE_NAME,
                  ZM_FIRMWARE_VERSION,
                  ZM_BUILD_TIMESTAMP,
                  idf_version,
+                 ethernet_ready_state(),
                  g_usb.active_mode.c_str(),
                  stored_usb_mode.c_str(),
                  h2_transport.c_str(),
@@ -7182,6 +8373,23 @@ void start_debug_heartbeat()
     }
 }
 
+void initialise_auth_runtime()
+{
+    if (g_auth_lock == nullptr) {
+        g_auth_lock = xSemaphoreCreateMutex();
+    }
+    if (g_auth_lock == nullptr) {
+        ESP_LOGE(kTag, "failed to create auth runtime mutex");
+        return;
+    }
+
+    const AuthConfig auth_config = read_auth_config();
+    ESP_LOGI(kTag,
+             "auth runtime ready: admin=%s sessions=%u",
+             auth_config.configured ? "configured" : "setup_required",
+             static_cast<unsigned>(kAuthMaxSessions));
+}
+
 } // namespace
 
 extern "C" void app_main(void)
@@ -7191,6 +8399,7 @@ extern "C" void app_main(void)
     }
     ESP_LOGI(kTag, "starting zigbee mirror P4 host");
     initialise_nvs();
+    initialise_auth_runtime();
     const esp_err_t usb_err = initialise_p4_usb_runtime();
     if (usb_err != ESP_OK) {
         ESP_LOGE(kTag, "P4 USB runtime is not active: %s", esp_err_to_name(usb_err));
@@ -7211,5 +8420,5 @@ extern "C" void app_main(void)
     schedule_h2_endpoint_startup_sync();
     start_h2_zigbee_command_bridge();
     start_ha_state_monitor();
-    ESP_LOGW(kTag, "auth hardening, OTA, and H2 flasher are next-stage services");
+    ESP_LOGI(kTag, "P4 web UI auth guard is active");
 }

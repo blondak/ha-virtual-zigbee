@@ -9,7 +9,7 @@ remaining routes document the target contract.
 - `POST /api/auth/setup`
 - `POST /api/auth/login`
 - `POST /api/auth/logout`
-- `GET /api/auth/session`
+- `GET /api/auth/status`
 
 ## Configuration
 

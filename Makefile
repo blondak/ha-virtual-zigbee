@@ -23,6 +23,9 @@ OTA_SCHEME ?= http
 OTA_HOST ?= $(IP)
 OTA_BASE_URL := $(OTA_SCHEME)://$(OTA_HOST)
 OTA_CURL_FLAGS ?= --fail-with-body --show-error --location --connect-timeout 5 --max-time 600
+OTA_TIMEOUT ?= 600
+OTA_PASSWORD ?= $(PASSWORD)
+OTA_INSECURE ?=
 BUILD_CACHE_DIR ?= .build-cache
 BUILD_IF_CHANGED := $(PYTHON) firmware/scripts/build_if_changed.py
 FORCE_REBUILD_ARG := $(if $(filter 1 true yes,$(FORCE_REBUILD)),--force,)
@@ -31,6 +34,9 @@ H2_FIRMWARE_INPUTS := $(COMMON_FIRMWARE_INPUTS) $(H2_DIR)
 P4_FIRMWARE_INPUTS := $(COMMON_FIRMWARE_INPUTS) $(P4_DIR) web/p4
 H2_FIRMWARE_INPUT_ARGS := $(foreach input,$(H2_FIRMWARE_INPUTS),--input $(input))
 P4_FIRMWARE_INPUT_ARGS := $(foreach input,$(P4_FIRMWARE_INPUTS),--input $(input))
+OTA_UPLOAD_INSECURE_ARG := $(if $(filter 1 true yes,$(OTA_INSECURE)),--insecure,)
+
+export OTA_PASSWORD
 
 ifdef PORT
 UPLOAD_PORT := --upload-port $(PORT)
@@ -83,21 +89,15 @@ recovery-upload-p4: build-p4 check-port
 	$(ESPTOOL) --chip esp32p4 --port $(PORT) --baud $(P4_FLASH_BAUD) --before no_reset --after hard_reset write_flash --flash_mode dio --flash_freq 40m --flash_size 16MB 0x0 $(P4_FACTORY_IMAGE)
 
 ota-upload: dist check-ota-host
-	@echo "Uploading H2 OTA image to $(OTA_BASE_URL)/api/firmware/h2"
-	$(CURL) $(OTA_CURL_FLAGS) -H "Content-Type: application/octet-stream" -H "X-Firmware-Name: firmware.h2.bin" --data-binary "@$(H2_DIST_IMAGE)" "$(OTA_BASE_URL)/api/firmware/h2"
-	@printf '\n'
-	@echo "Uploading P4 OTA image to $(OTA_BASE_URL)/api/ota/p4"
-	$(CURL) $(OTA_CURL_FLAGS) -H "Content-Type: application/octet-stream" -H "X-Firmware-Name: firmware.p4.bin" --data-binary "@$(P4_DIST_IMAGE)" "$(OTA_BASE_URL)/api/ota/p4"
+	@$(PYTHON) firmware/scripts/ota_upload.py --base-url "$(OTA_BASE_URL)" --timeout "$(OTA_TIMEOUT)" $(OTA_UPLOAD_INSECURE_ARG) --h2-image "$(H2_DIST_IMAGE)" --p4-image "$(P4_DIST_IMAGE)"
 	@printf '\n'
 
 ota-upload-h2: dist-h2 check-ota-host
-	@echo "Uploading H2 OTA image to $(OTA_BASE_URL)/api/firmware/h2"
-	$(CURL) $(OTA_CURL_FLAGS) -H "Content-Type: application/octet-stream" -H "X-Firmware-Name: firmware.h2.bin" --data-binary "@$(H2_DIST_IMAGE)" "$(OTA_BASE_URL)/api/firmware/h2"
+	@$(PYTHON) firmware/scripts/ota_upload.py --base-url "$(OTA_BASE_URL)" --timeout "$(OTA_TIMEOUT)" $(OTA_UPLOAD_INSECURE_ARG) --h2-image "$(H2_DIST_IMAGE)"
 	@printf '\n'
 
 ota-upload-p4: dist-p4 check-ota-host
-	@echo "Uploading P4 OTA image to $(OTA_BASE_URL)/api/ota/p4"
-	$(CURL) $(OTA_CURL_FLAGS) -H "Content-Type: application/octet-stream" -H "X-Firmware-Name: firmware.p4.bin" --data-binary "@$(P4_DIST_IMAGE)" "$(OTA_BASE_URL)/api/ota/p4"
+	@$(PYTHON) firmware/scripts/ota_upload.py --base-url "$(OTA_BASE_URL)" --timeout "$(OTA_TIMEOUT)" $(OTA_UPLOAD_INSECURE_ARG) --p4-image "$(P4_DIST_IMAGE)"
 	@printf '\n'
 
 check-ota-host:
@@ -105,7 +105,9 @@ check-ota-host:
 		echo "Usage: make ota-upload IP=<p4-api-ip>"; \
 		echo "       make ota-upload-h2 IP=<p4-api-ip>"; \
 		echo "       make ota-upload-p4 IP=<p4-api-ip>"; \
+		echo "Set PASSWORD=<p4-ui-password>, export OTA_PASSWORD, or enter the password when prompted."; \
 		echo "Set OTA_SCHEME=https or OTA_HOST=<host[:port]> if needed."; \
+		echo "Set OTA_INSECURE=1 for HTTPS with an untrusted P4 certificate."; \
 		exit 2; \
 	fi
 

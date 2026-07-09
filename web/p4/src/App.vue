@@ -11,10 +11,18 @@ import MappingsPage from './pages/MappingsPage.vue'
 import NetworkPage from './pages/NetworkPage.vue'
 import OverviewPage from './pages/OverviewPage.vue'
 import SetupPage from './pages/SetupPage.vue'
+import BaseButton from './components/ui/BaseButton.vue'
 import ErrorState from './components/ui/ErrorState.vue'
 
 const versionCheckIntervalMs = 15000
 const deviceStatesRefreshIntervalMs = 5000
+const p4LogsReloadIntervalOptions = [
+  { label: 'Off', value: 0 },
+  { label: '5s', value: 5000 },
+  { label: '15s', value: 15000 },
+  { label: '30s', value: 30000 },
+  { label: '60s', value: 60000 },
+]
 const uiModeStorageKey = 'zigbee-mirror-ui-mode'
 const haEntityDomains = ['switch', 'light', 'sensor', 'binary_sensor']
 const uiModeRank = {
@@ -99,6 +107,7 @@ const usbDevicesLoading = ref(false)
 const p4LogsError = ref('')
 const p4LogsLoading = ref(false)
 const p4LogsStreaming = ref(false)
+const p4LogsReloadIntervalMs = ref(0)
 const networkConfigError = ref('')
 const networkConfigLoading = ref(false)
 const networkConfigSaving = ref(false)
@@ -107,6 +116,13 @@ const networkConfigSaveMessage = ref('')
 const networkStatusError = ref('')
 const networkStatusLoading = ref(false)
 const loading = ref(false)
+const authReady = ref(false)
+const authLoading = ref(false)
+const authStatus = ref(null)
+const authPassword = ref('')
+const authPasswordConfirm = ref('')
+const authError = ref('')
+const csrfToken = ref('')
 const activePage = ref('overview')
 const uiMode = ref(readStoredUiMode())
 const initialFirmwareVersion = ref('')
@@ -115,10 +131,14 @@ let versionCheckTimer = 0
 let zigbeePairingStatusTimer = 0
 let h2ZigbeeScanStatusTimer = 0
 let deviceStatesTimer = 0
+let p4LogsReloadTimer = 0
 let p4LogsEventSource = null
 
 const visibleNavigationItems = computed(() => filterNavigationItems(navigationItems, uiMode.value))
 const currentPage = computed(() => findNavigationItem(activePage.value, visibleNavigationItems.value))
+const authConfigured = computed(() => Boolean(authStatus.value?.configured))
+const authAuthenticated = computed(() => Boolean(authStatus.value?.authenticated))
+const authPasswordMinLength = computed(() => Number(authStatus.value?.passwordMinLength ?? 8))
 const firmwareUpdateAvailable = computed(
   () => Boolean(initialFirmwareVersion.value && detectedFirmwareVersion.value && initialFirmwareVersion.value !== detectedFirmwareVersion.value),
 )
@@ -153,6 +173,46 @@ function filterNavigationItems(items, currentMode) {
     }))
 }
 
+function applyAuthStatus(payload) {
+  authStatus.value = payload
+  csrfToken.value = payload?.csrfToken || ''
+}
+
+function clearAuthenticatedRuntime(message = '') {
+  stopZigbeePairingStatusPolling()
+  stopH2ZigbeeScanStatusPolling()
+  stopDeviceStatesPolling()
+  stopP4LogsStream()
+  stopP4LogsReloadTimer()
+  csrfToken.value = ''
+  authStatus.value = {
+    ...(authStatus.value ?? {}),
+    configured: authStatus.value?.configured ?? true,
+    authenticated: false,
+  }
+  if (message) {
+    authError.value = message
+  }
+}
+
+async function apiFetch(url, options = {}) {
+  const method = String(options.method || 'GET').toUpperCase()
+  const headers = new Headers(options.headers || {})
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && csrfToken.value) {
+    headers.set('X-CSRF-Token', csrfToken.value)
+  }
+
+  const response = await fetch(url, {
+    ...options,
+    headers,
+    credentials: 'same-origin',
+  })
+  if (response.status === 401) {
+    clearAuthenticatedRuntime('Session expired.')
+  }
+  return response
+}
+
 async function readJson(response, label) {
   if (!response.ok) {
     let detail = ''
@@ -165,6 +225,75 @@ async function readJson(response, label) {
   }
 
   return response.json()
+}
+
+async function loadAuthStatus() {
+  authLoading.value = true
+  authError.value = ''
+
+  try {
+    const response = await fetch('/api/auth/status', { cache: 'no-store', credentials: 'same-origin' })
+    applyAuthStatus(await readJson(response, 'Authentication status'))
+  } catch (err) {
+    authError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    authLoading.value = false
+    authReady.value = true
+  }
+}
+
+async function initializeApp() {
+  await loadAuthStatus()
+  if (authAuthenticated.value) {
+    await load()
+  }
+}
+
+async function submitAuth() {
+  if (authLoading.value) {
+    return
+  }
+
+  authError.value = ''
+  if (!authConfigured.value && authPassword.value !== authPasswordConfirm.value) {
+    authError.value = 'Passwords do not match.'
+    return
+  }
+  if (authPassword.value.length < authPasswordMinLength.value) {
+    authError.value = `Password must be at least ${authPasswordMinLength.value} characters.`
+    return
+  }
+
+  authLoading.value = true
+  try {
+    const response = await fetch(authConfigured.value ? '/api/auth/login' : '/api/auth/setup', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ password: authPassword.value }),
+    })
+    applyAuthStatus(await readJson(response, authConfigured.value ? 'Login' : 'Admin setup'))
+    authPassword.value = ''
+    authPasswordConfirm.value = ''
+    await load()
+  } catch (err) {
+    authError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    authLoading.value = false
+  }
+}
+
+async function logout() {
+  try {
+    await apiFetch('/api/auth/logout', { method: 'POST' })
+  } catch {
+    // The local state is cleared even if the device is already gone/restarting.
+  }
+  clearAuthenticatedRuntime()
+  authPassword.value = ''
+  authPasswordConfirm.value = ''
 }
 
 function emptyHaEntityGroups() {
@@ -235,10 +364,10 @@ async function load() {
 
   try {
     const [healthResponse, configResponse, otaResponse, h2LinkResponse] = await Promise.all([
-      fetch('/api/health', { cache: 'no-store' }),
-      fetch('/api/config', { cache: 'no-store' }),
-      fetch('/api/ota/status', { cache: 'no-store' }),
-      fetch('/api/h2/link-config', { cache: 'no-store' }),
+      apiFetch('/api/health', { cache: 'no-store' }),
+      apiFetch('/api/config', { cache: 'no-store' }),
+      apiFetch('/api/ota/status', { cache: 'no-store' }),
+      apiFetch('/api/h2/link-config', { cache: 'no-store' }),
     ])
 
     const nextHealth = await readJson(healthResponse, 'Health')
@@ -267,7 +396,7 @@ async function fetchH2Status() {
   h2StatusLoading.value = true
 
   try {
-    const response = await fetch('/api/h2/status', { cache: 'no-store' })
+    const response = await apiFetch('/api/h2/status', { cache: 'no-store' })
     h2Status.value = await readJson(response, 'H2 status')
   } catch (err) {
     h2StatusError.value = err instanceof Error ? err.message : String(err)
@@ -358,7 +487,7 @@ async function startZigbeePairing() {
   zigbeePairing.value = true
 
   try {
-    const response = await fetch('/api/zigbee?action=pair', { method: 'POST' })
+    const response = await apiFetch('/api/zigbee?action=pair', { method: 'POST' })
     const result = await readJson(response, 'Zigbee pairing')
     zigbeePairMessage.value = result?.message || 'Pairing started.'
     await fetchH2Status()
@@ -431,7 +560,7 @@ async function startH2ZigbeeScan() {
   h2ZigbeeScanning.value = true
 
   try {
-    const response = await fetch('/api/zigbee?action=scan', { method: 'POST' })
+    const response = await apiFetch('/api/zigbee?action=scan', { method: 'POST' })
     const result = await readJson(response, 'Zigbee scan')
     h2ZigbeeScanMessage.value = result?.message || 'Zigbee scan started.'
     await fetchH2Status()
@@ -457,7 +586,7 @@ async function runZigbeeNetworkAction(action, label) {
   zigbeeNetworkAction.value = action
 
   try {
-    const response = await fetch(`/api/zigbee?action=${encodeURIComponent(action)}`, { method: 'POST' })
+    const response = await apiFetch(`/api/zigbee?action=${encodeURIComponent(action)}`, { method: 'POST' })
     const result = await readJson(response, label)
     zigbeeNetworkActionMessage.value = result?.message || `${label} accepted.`
     await fetchH2Status()
@@ -492,7 +621,7 @@ async function fetchUsbDevices() {
   usbDevicesLoading.value = true
 
   try {
-    const response = await fetch('/api/p4/usb/devices', { cache: 'no-store' })
+    const response = await apiFetch('/api/p4/usb/devices', { cache: 'no-store' })
     usbDevices.value = await readJson(response, 'USB devices')
   } catch (err) {
     usbDevicesError.value = err instanceof Error ? err.message : String(err)
@@ -510,7 +639,7 @@ async function fetchP4Logs() {
   p4LogsLoading.value = true
 
   try {
-    const response = await fetch('/api/p4/logs?limit=160', { cache: 'no-store' })
+    const response = await apiFetch('/api/p4/logs?limit=160', { cache: 'no-store' })
     p4Logs.value = await readJson(response, 'P4 logs')
   } catch (err) {
     p4LogsError.value = err instanceof Error ? err.message : String(err)
@@ -549,8 +678,52 @@ function handleP4LogEvent(event) {
   }
 }
 
+function handleP4LogHello(event) {
+  p4LogsStreaming.value = true
+  try {
+    const payload = JSON.parse(event.data)
+    const current = p4Logs.value ?? { ok: true, capacity: 192, entries: [] }
+    p4Logs.value = {
+      ...current,
+      ok: true,
+      sinkEnabled: payload.sinkEnabled,
+      sinkInstalled: payload.sinkInstalled,
+      lastSequence: Math.max(current.lastSequence ?? 0, payload.lastSequence ?? 0),
+    }
+  } catch {
+    // Older firmware sent a minimal hello event; streaming state is enough.
+  }
+}
+
 function handleP4LogOverflow() {
   fetchP4Logs()
+}
+
+function stopP4LogsReloadTimer() {
+  if (p4LogsReloadTimer) {
+    window.clearInterval(p4LogsReloadTimer)
+    p4LogsReloadTimer = 0
+  }
+}
+
+function startP4LogsReloadTimer() {
+  stopP4LogsReloadTimer()
+  if (activePage.value !== 'diagnostics' || p4LogsReloadIntervalMs.value <= 0) {
+    return
+  }
+
+  p4LogsReloadTimer = window.setInterval(() => {
+    if (activePage.value !== 'diagnostics' || p4LogsLoading.value) {
+      return
+    }
+    fetchP4Logs()
+  }, p4LogsReloadIntervalMs.value)
+}
+
+function setP4LogsReloadInterval(value) {
+  const parsed = Number(value)
+  p4LogsReloadIntervalMs.value = Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+  startP4LogsReloadTimer()
 }
 
 function applyNetworkPayload(payload) {
@@ -569,7 +742,7 @@ async function fetchNetwork() {
   networkConfigLoading.value = true
 
   try {
-    const response = await fetch('/api/network', { cache: 'no-store' })
+    const response = await apiFetch('/api/network', { cache: 'no-store' })
     applyNetworkPayload(await readJson(response, 'Network'))
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
@@ -591,7 +764,7 @@ async function saveNetworkConfig(payload) {
   networkConfigSaving.value = true
 
   try {
-    const response = await fetch('/api/network', {
+    const response = await apiFetch('/api/network', {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -614,12 +787,12 @@ async function refreshNetwork() {
 }
 
 async function checkFirmwareVersion() {
-  if (firmwareUpdateAvailable.value) {
+  if (!authAuthenticated.value || firmwareUpdateAvailable.value) {
     return
   }
 
   try {
-    const response = await fetch('/api/health', { cache: 'no-store' })
+    const response = await apiFetch('/api/health', { cache: 'no-store' })
     const nextHealth = await readJson(response, 'Health')
     health.value = nextHealth
     rememberFirmwareVersion(nextHealth)
@@ -650,6 +823,9 @@ async function uploadFirmware() {
     xhr.open('POST', '/api/ota/p4', true)
     xhr.setRequestHeader('Content-Type', 'application/octet-stream')
     xhr.setRequestHeader('X-Firmware-Name', firmwareFile.value.name)
+    if (csrfToken.value) {
+      xhr.setRequestHeader('X-CSRF-Token', csrfToken.value)
+    }
 
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) {
@@ -663,6 +839,11 @@ async function uploadFirmware() {
         uploadProgress.value = 100
         uploadMessage.value = 'Uploaded. Restarting P4.'
         window.setTimeout(checkFirmwareVersion, 5000)
+      } else if (xhr.status === 401) {
+        clearAuthenticatedRuntime('Session expired.')
+        uploadError.value = 'Session expired.'
+      } else if (xhr.status === 403) {
+        uploadError.value = 'Security token expired. Sign in again.'
       } else {
         uploadError.value = xhr.responseText || `Upload failed (${xhr.status})`
       }
@@ -695,7 +876,7 @@ async function saveConfig(payload) {
   configSaving.value = true
 
   try {
-    const response = await fetch('/api/config', {
+    const response = await apiFetch('/api/config', {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -745,7 +926,7 @@ async function downloadConfigBackup() {
   configBackupLoading.value = true
 
   try {
-    const response = await fetch('/api/config/backup', { cache: 'no-store' })
+    const response = await apiFetch('/api/config/backup', { cache: 'no-store' })
     const payload = await readJson(response, 'Configuration backup')
     const device = safeFilenamePart(payload?.config?.bridge?.deviceName ?? config.value?.config?.deviceName, 'zigbee-mirror')
     const stamp = new Date().toISOString().replace(/[:.]/g, '-')
@@ -781,7 +962,7 @@ function normalizeBackupSections(payload) {
 }
 
 async function putJson(url, payload, label) {
-  const response = await fetch(url, {
+  const response = await apiFetch(url, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
@@ -859,7 +1040,7 @@ async function saveMappings(mappings) {
   mappingsSaving.value = true
 
   try {
-    const response = await fetch('/api/mappings', {
+    const response = await apiFetch('/api/mappings', {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -906,7 +1087,7 @@ async function testHaConnection() {
   haConnectTesting.value = true
 
   try {
-    const response = await fetch('/api/ha/connect-test', {
+    const response = await apiFetch('/api/ha/connect-test', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -923,7 +1104,7 @@ async function testHaConnection() {
 }
 
 async function fetchHaEntities(domain) {
-  const response = await fetch(`/api/ha/entities?domain=${encodeURIComponent(domain)}`, { cache: 'no-store' })
+  const response = await apiFetch(`/api/ha/entities?domain=${encodeURIComponent(domain)}`, { cache: 'no-store' })
   const payload = await readJson(response, `Home Assistant ${domain} entities`)
   haEntities.value = {
     ...haEntities.value,
@@ -940,7 +1121,7 @@ async function fetchAllHaEntities() {
   haEntitiesLoading.value = true
 
   try {
-    const response = await fetch('/api/ha/entities?domain=all', { cache: 'no-store' })
+    const response = await apiFetch('/api/ha/entities?domain=all', { cache: 'no-store' })
     const payload = await readJson(response, 'Home Assistant entities')
     haEntities.value = groupHaEntitiesByDomain(payload.entities)
   } catch (err) {
@@ -959,7 +1140,7 @@ async function fetchDeviceStates() {
   deviceStatesLoading.value = true
 
   try {
-    const response = await fetch('/api/devices', { cache: 'no-store' })
+    const response = await apiFetch('/api/devices', { cache: 'no-store' })
     deviceStates.value = await readJson(response, 'Device states')
   } catch (err) {
     deviceStatesError.value = err instanceof Error ? err.message : String(err)
@@ -994,7 +1175,7 @@ async function setDeviceState(payload) {
   setDeviceCommandPending(entityId, true)
 
   try {
-    const response = await fetch('/api/devices', {
+    const response = await apiFetch('/api/devices', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1072,6 +1253,9 @@ async function uploadH2Firmware() {
     xhr.open('POST', '/api/firmware/h2', true)
     xhr.setRequestHeader('Content-Type', 'application/octet-stream')
     xhr.setRequestHeader('X-Firmware-Name', h2FirmwareFile.value.name)
+    if (csrfToken.value) {
+      xhr.setRequestHeader('X-CSRF-Token', csrfToken.value)
+    }
 
     xhr.upload.onprogress = (event) => {
       const totalBytes = event.lengthComputable ? event.total : h2FirmwareFile.value?.size
@@ -1089,6 +1273,11 @@ async function uploadH2Firmware() {
         updateH2UploadStats(h2FirmwareFile.value.size, h2FirmwareFile.value.size)
         h2UploadMessage.value = 'Uploaded to H2. H2 is restarting.'
         window.setTimeout(fetchH2Status, 4000)
+      } else if (xhr.status === 401) {
+        clearAuthenticatedRuntime('Session expired.')
+        h2UploadError.value = 'Session expired.'
+      } else if (xhr.status === 403) {
+        h2UploadError.value = 'Security token expired. Sign in again.'
       } else {
         h2UploadError.value = xhr.responseText || `H2 upload failed (${xhr.status})`
       }
@@ -1125,7 +1314,7 @@ async function saveH2Link(transport) {
   h2LinkSaving.value = true
 
   try {
-    const response = await fetch('/api/h2/link-config', {
+    const response = await apiFetch('/api/h2/link-config', {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -1156,7 +1345,7 @@ async function restartP4() {
   p4Restarting.value = true
 
   try {
-    const response = await fetch('/api/p4/restart', {
+    const response = await apiFetch('/api/p4/restart', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1183,7 +1372,7 @@ async function restartH2() {
   h2Restarting.value = true
 
   try {
-    const response = await fetch('/api/h2/restart', {
+    const response = await apiFetch('/api/h2/restart', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1246,9 +1435,7 @@ function startP4LogsStream() {
     p4LogsStreaming.value = true
     p4LogsError.value = ''
   })
-  source.addEventListener('hello', () => {
-    p4LogsStreaming.value = true
-  })
+  source.addEventListener('hello', handleP4LogHello)
   source.addEventListener('log', handleP4LogEvent)
   source.addEventListener('overflow', handleP4LogOverflow)
   source.addEventListener('close', () => {
@@ -1279,9 +1466,13 @@ function setActivePage(id) {
   }
 
   if (item.id === 'diagnostics') {
-    fetchP4Logs().finally(startP4LogsStream)
+    fetchP4Logs().finally(() => {
+      startP4LogsStream()
+      startP4LogsReloadTimer()
+    })
   } else {
     stopP4LogsStream()
+    stopP4LogsReloadTimer()
   }
 }
 
@@ -1311,6 +1502,9 @@ function reloadUi() {
 }
 
 function onVisibilityChange() {
+  if (!authAuthenticated.value) {
+    return
+  }
   if (!document.hidden) {
     checkFirmwareVersion()
     if (activePage.value === 'devices') {
@@ -1319,13 +1513,14 @@ function onVisibilityChange() {
     if (activePage.value === 'diagnostics') {
       fetchP4Logs()
       startP4LogsStream()
+      startP4LogsReloadTimer()
     }
   }
 }
 
 onMounted(() => {
   restorePageFromHash()
-  load()
+  initializeApp()
   versionCheckTimer = window.setInterval(checkFirmwareVersion, versionCheckIntervalMs)
   window.addEventListener('focus', checkFirmwareVersion)
   document.addEventListener('visibilitychange', onVisibilityChange)
@@ -1339,20 +1534,64 @@ onBeforeUnmount(() => {
   stopH2ZigbeeScanStatusPolling()
   stopDeviceStatesPolling()
   stopP4LogsStream()
+  stopP4LogsReloadTimer()
   window.removeEventListener('focus', checkFirmwareVersion)
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>
 
 <template>
+  <section v-if="!authReady" class="auth-shell">
+    <div class="auth-panel">
+      <div class="auth-panel__brand">
+        <span>TaHoma + Home Assistant</span>
+        <h1>Zigbee Mirror</h1>
+      </div>
+      <p class="auth-panel__status">Loading...</p>
+    </div>
+  </section>
+
+  <section v-else-if="!authAuthenticated" class="auth-shell">
+    <form class="auth-panel" @submit.prevent="submitAuth">
+      <div class="auth-panel__brand">
+        <span>TaHoma + Home Assistant</span>
+        <h1>{{ authConfigured ? 'Sign in' : 'Create admin password' }}</h1>
+      </div>
+
+      <label class="form-field">
+        <span>Admin password</span>
+        <input
+          v-model="authPassword"
+          type="password"
+          :autocomplete="authConfigured ? 'current-password' : 'new-password'"
+          autofocus
+        />
+      </label>
+
+      <label v-if="!authConfigured" class="form-field">
+        <span>Confirm password</span>
+        <input v-model="authPasswordConfirm" type="password" autocomplete="new-password" />
+      </label>
+
+      <ErrorState v-if="authError" title="Authentication failed" :message="authError" />
+
+      <BaseButton variant="primary" type="submit" :loading="authLoading" :disabled="authLoading" block>
+        {{ authConfigured ? 'Sign in' : 'Create password' }}
+      </BaseButton>
+    </form>
+  </section>
+
   <AppLayout
+    v-else
     :navigation-items="visibleNavigationItems"
     :active-id="currentPage.id"
     :loading="loading"
     :ui-mode="uiMode"
+    show-logout
     @navigate="setActivePage"
     @refresh="load"
     @change-ui-mode="setUiMode"
+    @logout="logout"
   >
     <FirmwareUpdateNotice
       v-if="firmwareUpdateAvailable"
@@ -1529,8 +1768,11 @@ onBeforeUnmount(() => {
       :p4-logs-error="p4LogsError"
       :p4-logs-loading="p4LogsLoading"
       :p4-logs-streaming="p4LogsStreaming"
+      :p4-logs-reload-interval-ms="p4LogsReloadIntervalMs"
+      :p4-logs-reload-interval-options="p4LogsReloadIntervalOptions"
       @refresh="load"
       @refresh-logs="fetchP4Logs"
+      @set-logs-reload-interval="setP4LogsReloadInterval"
     />
   </AppLayout>
 </template>
