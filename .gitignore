@@ -1,6 +1,7 @@
 .pio/
 .vscode/
 .token
+config.local.mk
 codex-resume
 build/
 cmake-build-*/

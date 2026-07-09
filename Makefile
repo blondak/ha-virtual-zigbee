@@ -18,7 +18,10 @@ CURL ?= curl
 PYTHON ?= python3
 ESPTOOL ?= $(HOME)/.platformio/penv/bin/python -m esptool
 P4_FLASH_BAUD ?= 460800
-PORT ?= /dev/serial/by-id/usb-1a86_USB_Single_Serial_5C37245458-if00
+CONFIG_LOCAL ?= config.local.mk
+-include $(CONFIG_LOCAL)
+H2_PORT ?=
+P4_PORT ?=
 OTA_SCHEME ?= http
 OTA_HOST ?= $(IP)
 OTA_BASE_URL := $(OTA_SCHEME)://$(OTA_HOST)
@@ -38,10 +41,12 @@ OTA_UPLOAD_INSECURE_ARG := $(if $(filter 1 true yes,$(OTA_INSECURE)),--insecure,
 
 export OTA_PASSWORD
 
-ifdef PORT
-UPLOAD_PORT := --upload-port $(PORT)
-MONITOR_PORT := --port $(PORT)
-endif
+H2_SERIAL_PORT := $(strip $(if $(PORT),$(PORT),$(H2_PORT)))
+P4_SERIAL_PORT := $(strip $(if $(PORT),$(PORT),$(P4_PORT)))
+H2_UPLOAD_PORT := $(if $(H2_SERIAL_PORT),--upload-port $(H2_SERIAL_PORT),)
+P4_UPLOAD_PORT := $(if $(P4_SERIAL_PORT),--upload-port $(P4_SERIAL_PORT),)
+H2_MONITOR_PORT := $(if $(H2_SERIAL_PORT),--port $(H2_SERIAL_PORT),)
+P4_MONITOR_PORT := $(if $(P4_SERIAL_PORT),--port $(P4_SERIAL_PORT),)
 
 .PHONY: all h2 p4 build-h2 build-p4 dist dist-h2 dist-p4 upload-h2 upload-p4 factory-upload-p4 recovery-upload-p4 ota-upload ota-upload-h2 ota-upload-p4 check-ota-host check-port erase-h2 erase-p4 erase-upload-h2 erase-upload-p4 monitor-h2 monitor-p4 clean clean-h2 clean-p4 clean-dist
 
@@ -76,17 +81,17 @@ dist-h2: build-h2
 dist-p4: build-p4
 
 upload-h2:
-	$(PIO) run -d $(H2_DIR) -t upload $(UPLOAD_PORT)
+	$(PIO) run -d $(H2_DIR) -t upload $(H2_UPLOAD_PORT)
 
 upload-p4:
-	$(PIO) run -d $(P4_DIR) -t upload $(UPLOAD_PORT)
+	$(PIO) run -d $(P4_DIR) -t upload $(P4_UPLOAD_PORT)
 
 factory-upload-p4: build-p4 check-port
-	$(ESPTOOL) --chip esp32p4 --port $(PORT) --baud $(P4_FLASH_BAUD) --before default_reset --after hard_reset write_flash --flash_mode dio --flash_freq 40m --flash_size 16MB 0x0 $(P4_FACTORY_IMAGE)
+	$(ESPTOOL) --chip esp32p4 --port $(P4_SERIAL_PORT) --baud $(P4_FLASH_BAUD) --before default_reset --after hard_reset write_flash --flash_mode dio --flash_freq 40m --flash_size 16MB 0x0 $(P4_FACTORY_IMAGE)
 
 recovery-upload-p4: build-p4 check-port
-	$(ESPTOOL) --chip esp32p4 --port $(PORT) --baud $(P4_FLASH_BAUD) --before default_reset --after no_reset erase_flash
-	$(ESPTOOL) --chip esp32p4 --port $(PORT) --baud $(P4_FLASH_BAUD) --before no_reset --after hard_reset write_flash --flash_mode dio --flash_freq 40m --flash_size 16MB 0x0 $(P4_FACTORY_IMAGE)
+	$(ESPTOOL) --chip esp32p4 --port $(P4_SERIAL_PORT) --baud $(P4_FLASH_BAUD) --before default_reset --after no_reset erase_flash
+	$(ESPTOOL) --chip esp32p4 --port $(P4_SERIAL_PORT) --baud $(P4_FLASH_BAUD) --before no_reset --after hard_reset write_flash --flash_mode dio --flash_freq 40m --flash_size 16MB 0x0 $(P4_FACTORY_IMAGE)
 
 ota-upload: dist check-ota-host
 	@$(PYTHON) firmware/scripts/ota_upload.py --base-url "$(OTA_BASE_URL)" --timeout "$(OTA_TIMEOUT)" $(OTA_UPLOAD_INSECURE_ARG) --h2-image "$(H2_DIST_IMAGE)" --p4-image "$(P4_DIST_IMAGE)"
@@ -112,29 +117,30 @@ check-ota-host:
 	fi
 
 check-port:
-	@if [ -z "$(strip $(PORT))" ]; then \
-		echo "Usage: make factory-upload-p4 PORT=/dev/ttyACM1"; \
-		echo "       make recovery-upload-p4 PORT=/dev/ttyACM1"; \
+	@if [ -z "$(strip $(P4_SERIAL_PORT))" ]; then \
+		echo "Usage: make factory-upload-p4 P4_PORT=/dev/ttyACM1"; \
+		echo "       make recovery-upload-p4 P4_PORT=/dev/ttyACM1"; \
+		echo "       PORT=/dev/ttyACM1 can still be used as a common override."; \
 		exit 2; \
 	fi
 
 erase-h2:
-	$(PIO) run -d $(H2_DIR) -t erase $(UPLOAD_PORT)
+	$(PIO) run -d $(H2_DIR) -t erase $(H2_UPLOAD_PORT)
 
 erase-p4:
-	$(PIO) run -d $(P4_DIR) -t erase $(UPLOAD_PORT)
+	$(PIO) run -d $(P4_DIR) -t erase $(P4_UPLOAD_PORT)
 
 erase-upload-h2:
-	$(PIO) run -d $(H2_DIR) -t erase -t upload $(UPLOAD_PORT)
+	$(PIO) run -d $(H2_DIR) -t erase -t upload $(H2_UPLOAD_PORT)
 
 erase-upload-p4:
-	$(PIO) run -d $(P4_DIR) -t erase -t upload $(UPLOAD_PORT)
+	$(PIO) run -d $(P4_DIR) -t erase -t upload $(P4_UPLOAD_PORT)
 
 monitor-h2:
-	$(PIO) device monitor -d $(H2_DIR) $(MONITOR_PORT)
+	$(PIO) device monitor -d $(H2_DIR) $(H2_MONITOR_PORT)
 
 monitor-p4:
-	$(PIO) device monitor -d $(P4_DIR) $(MONITOR_PORT)
+	$(PIO) device monitor -d $(P4_DIR) $(P4_MONITOR_PORT)
 
 clean: clean-h2 clean-p4
 

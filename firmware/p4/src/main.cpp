@@ -7452,6 +7452,24 @@ const char *ota_state_to_string(esp_ota_img_states_t state)
     }
 }
 
+const char *p4_running_state_to_string(const esp_partition_t *running)
+{
+    if (running == nullptr) {
+        return "unavailable";
+    }
+
+    esp_ota_img_states_t ota_state = ESP_OTA_IMG_UNDEFINED;
+    if (esp_ota_get_state_partition(running, &ota_state) == ESP_OK) {
+        return ota_state_to_string(ota_state);
+    }
+
+    if (running->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY) {
+        return "factory";
+    }
+
+    return "unavailable";
+}
+
 std::string partition_to_json(const char *name, const esp_partition_t *partition)
 {
     if (partition == nullptr) {
@@ -7474,11 +7492,7 @@ esp_err_t ota_status_handler(httpd_req_t *req)
     const esp_partition_t *boot = esp_ota_get_boot_partition();
     const esp_partition_t *next = esp_ota_get_next_update_partition(nullptr);
 
-    esp_ota_img_states_t ota_state = ESP_OTA_IMG_UNDEFINED;
-    const char *state = "unavailable";
-    if (running != nullptr && esp_ota_get_state_partition(running, &ota_state) == ESP_OK) {
-        state = ota_state_to_string(ota_state);
-    }
+    const char *state = p4_running_state_to_string(running);
 
     std::string body = "{\"app\":{\"project\":\"" + std::string(app->project_name) +
                        "\",\"firmware\":\"" + ZM_FIRMWARE_NAME +
