@@ -1,0 +1,30 @@
+{
+  "build": {
+    "core": "esp32",
+    "chip_variant": "esp32p4_es",
+    "f_cpu": "360000000L",
+    "f_flash": "40000000L",
+    "flash_mode": "dio",
+    "mcu": "esp32p4",
+    "variant": "esp32p4"
+  },
+  "connectivity": [
+    "ethernet"
+  ],
+  "debug": {
+    "openocd_target": "esp32p4.cfg"
+  },
+  "frameworks": [
+    "espidf"
+  ],
+  "name": "Waveshare ESP32-P4-POE-ETH",
+  "upload": {
+    "flash_size": "16MB",
+    "maximum_ram_size": 786432,
+    "maximum_size": 16777216,
+    "require_upload_port": true,
+    "speed": 460800
+  },
+  "url": "https://www.waveshare.com/wiki/ESP32-P4-POE-ETH",
+  "vendor": "Waveshare"
+}

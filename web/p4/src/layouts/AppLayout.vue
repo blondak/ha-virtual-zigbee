@@ -1,0 +1,68 @@
+<script setup>
+import { computed, ref } from 'vue'
+import { findNavigationItem } from '../navigation'
+import Sidebar from '../components/Sidebar.vue'
+import Topbar from '../components/Topbar.vue'
+
+const props = defineProps({
+  navigationItems: {
+    type: Array,
+    required: true,
+  },
+  activeId: {
+    type: String,
+    required: true,
+  },
+  loading: {
+    type: Boolean,
+    default: false,
+  },
+  uiMode: {
+    type: String,
+    default: 'standard',
+  },
+})
+
+const emit = defineEmits(['navigate', 'refresh', 'changeUiMode'])
+
+const sidebarCollapsed = ref(false)
+const mobileMenuOpen = ref(false)
+const activeItem = computed(() => findNavigationItem(props.activeId, props.navigationItems))
+
+function navigate(id) {
+  emit('navigate', id)
+  mobileMenuOpen.value = false
+}
+</script>
+
+<template>
+  <div class="app-shell" :class="{ 'is-sidebar-collapsed': sidebarCollapsed }">
+    <Sidebar
+      :items="navigationItems"
+      :active-id="activeId"
+      :collapsed="sidebarCollapsed"
+      :mobile-open="mobileMenuOpen"
+      @navigate="navigate"
+      @toggle-collapsed="sidebarCollapsed = !sidebarCollapsed"
+      @close-mobile="mobileMenuOpen = false"
+    />
+
+    <div class="app-shell__body">
+      <Topbar
+        :title="activeItem.label"
+        subtitle="Virtual Zigbee bridge"
+        :sidebar-collapsed="sidebarCollapsed"
+        :loading="loading"
+        :ui-mode="uiMode"
+        @refresh="$emit('refresh')"
+        @toggle-sidebar="sidebarCollapsed = !sidebarCollapsed"
+        @open-mobile-menu="mobileMenuOpen = true"
+        @change-ui-mode="$emit('changeUiMode', $event)"
+      />
+
+      <main id="main-content" class="app-main" tabindex="-1">
+        <slot />
+      </main>
+    </div>
+  </div>
+</template>

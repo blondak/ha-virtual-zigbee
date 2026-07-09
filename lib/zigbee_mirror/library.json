@@ -1,0 +1,22 @@
+{
+  "name": "zigbee_mirror",
+  "version": "0.1.0",
+  "description": "Shared protocol and mapping logic for the Zigbee mirror firmware.",
+  "keywords": [
+    "zigbee",
+    "home-assistant",
+    "uart"
+  ],
+  "frameworks": [
+    "espidf",
+    "native"
+  ],
+  "platforms": [
+    "espressif32",
+    "native"
+  ],
+  "build": {
+    "includeDir": "include",
+    "srcDir": "src"
+  }
+}

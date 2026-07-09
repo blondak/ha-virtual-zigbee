@@ -1,0 +1,1536 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import AppLayout from './layouts/AppLayout.vue'
+import { findNavigationItem, flattenNavigationItems, navigationItems } from './navigation'
+import DeviceStatePage from './pages/DeviceStatePage.vue'
+import DiagnosticsPage from './pages/DiagnosticsPage.vue'
+import FirmwareUpdateNotice from './components/FirmwareUpdateNotice.vue'
+import FirmwarePage from './pages/FirmwarePage.vue'
+import H2ConnectionPage from './pages/H2ConnectionPage.vue'
+import MappingsPage from './pages/MappingsPage.vue'
+import NetworkPage from './pages/NetworkPage.vue'
+import OverviewPage from './pages/OverviewPage.vue'
+import SetupPage from './pages/SetupPage.vue'
+import ErrorState from './components/ui/ErrorState.vue'
+
+const versionCheckIntervalMs = 15000
+const deviceStatesRefreshIntervalMs = 5000
+const uiModeStorageKey = 'zigbee-mirror-ui-mode'
+const haEntityDomains = ['switch', 'light', 'sensor', 'binary_sensor']
+const uiModeRank = {
+  standard: 0,
+  advanced: 1,
+  debug: 2,
+}
+
+const health = ref(null)
+const config = ref(null)
+const ota = ref(null)
+const h2Link = ref(null)
+const h2Status = ref(null)
+const deviceStates = ref(null)
+const networkConfig = ref(null)
+const networkStatus = ref(null)
+const usbDevices = ref(null)
+const p4Logs = ref(null)
+const error = ref('')
+const firmwareFile = ref(null)
+const uploadError = ref('')
+const uploadMessage = ref('')
+const uploadProgress = ref(0)
+const uploading = ref(false)
+const configSaving = ref(false)
+const configSaveError = ref('')
+const configSaveMessage = ref('')
+const configBackupLoading = ref(false)
+const configBackupError = ref('')
+const configBackupMessage = ref('')
+const configRestoring = ref(false)
+const configRestoreError = ref('')
+const configRestoreMessage = ref('')
+const mappingsSaving = ref(false)
+const mappingsSaveError = ref('')
+const mappingsSaveMessage = ref('')
+const haConnectTesting = ref(false)
+const haConnectError = ref('')
+const haConnectResult = ref(null)
+const haEntities = ref({})
+const haEntitiesLoading = ref(false)
+const haEntitiesError = ref('')
+const h2LinkError = ref('')
+const h2LinkMessage = ref('')
+const h2LinkSaving = ref(false)
+const h2StatusError = ref('')
+const h2StatusLoading = ref(false)
+const deviceStatesError = ref('')
+const deviceStatesLoading = ref(false)
+const deviceCommandError = ref('')
+const deviceCommandMessage = ref('')
+const deviceCommandPending = ref({})
+const zigbeePairing = ref(false)
+const zigbeePairError = ref('')
+const zigbeePairMessage = ref('')
+const h2ZigbeeScanning = ref(false)
+const h2ZigbeeScanError = ref('')
+const h2ZigbeeScanMessage = ref('')
+const zigbeeNetworkAction = ref('')
+const zigbeeNetworkActionError = ref('')
+const zigbeeNetworkActionMessage = ref('')
+const h2FirmwareFile = ref(null)
+const h2UploadError = ref('')
+const h2UploadMessage = ref('')
+const h2UploadProgress = ref(0)
+const h2UploadStats = ref({
+  loadedBytes: 0,
+  totalBytes: 0,
+  startedAt: 0,
+  updatedAt: 0,
+  finishedAt: 0,
+})
+const h2Uploading = ref(false)
+const p4RestartError = ref('')
+const p4RestartMessage = ref('')
+const p4Restarting = ref(false)
+const h2RestartError = ref('')
+const h2RestartMessage = ref('')
+const h2Restarting = ref(false)
+const usbDevicesError = ref('')
+const usbDevicesLoading = ref(false)
+const p4LogsError = ref('')
+const p4LogsLoading = ref(false)
+const p4LogsStreaming = ref(false)
+const networkConfigError = ref('')
+const networkConfigLoading = ref(false)
+const networkConfigSaving = ref(false)
+const networkConfigSaveError = ref('')
+const networkConfigSaveMessage = ref('')
+const networkStatusError = ref('')
+const networkStatusLoading = ref(false)
+const loading = ref(false)
+const activePage = ref('overview')
+const uiMode = ref(readStoredUiMode())
+const initialFirmwareVersion = ref('')
+const detectedFirmwareVersion = ref('')
+let versionCheckTimer = 0
+let zigbeePairingStatusTimer = 0
+let h2ZigbeeScanStatusTimer = 0
+let deviceStatesTimer = 0
+let p4LogsEventSource = null
+
+const visibleNavigationItems = computed(() => filterNavigationItems(navigationItems, uiMode.value))
+const currentPage = computed(() => findNavigationItem(activePage.value, visibleNavigationItems.value))
+const firmwareUpdateAvailable = computed(
+  () => Boolean(initialFirmwareVersion.value && detectedFirmwareVersion.value && initialFirmwareVersion.value !== detectedFirmwareVersion.value),
+)
+
+function readStoredUiMode() {
+  try {
+    const stored = window.localStorage.getItem(uiModeStorageKey)
+    return stored && Object.prototype.hasOwnProperty.call(uiModeRank, stored) ? stored : 'standard'
+  } catch {
+    return 'standard'
+  }
+}
+
+function persistUiMode(mode) {
+  try {
+    window.localStorage.setItem(uiModeStorageKey, mode)
+  } catch {
+    // Local storage is optional on embedded browsers.
+  }
+}
+
+function modeAllows(currentMode, requiredMode = 'standard') {
+  return uiModeRank[currentMode] >= uiModeRank[requiredMode]
+}
+
+function filterNavigationItems(items, currentMode) {
+  return items
+    .filter((item) => modeAllows(currentMode, item.minMode))
+    .map((item) => ({
+      ...item,
+      children: item.children ? filterNavigationItems(item.children, currentMode) : undefined,
+    }))
+}
+
+async function readJson(response, label) {
+  if (!response.ok) {
+    let detail = ''
+    try {
+      detail = await response.text()
+    } catch {
+      detail = ''
+    }
+    throw new Error(`${label} failed (${response.status})${detail ? `: ${detail}` : ''}`)
+  }
+
+  return response.json()
+}
+
+function emptyHaEntityGroups() {
+  return Object.fromEntries(haEntityDomains.map((domain) => [domain, []]))
+}
+
+function groupHaEntitiesByDomain(entities) {
+  const groups = emptyHaEntityGroups()
+  for (const entity of Array.isArray(entities) ? entities : []) {
+    const domain = entity?.domain || String(entity?.entityId || '').split('.')[0]
+    if (Object.prototype.hasOwnProperty.call(groups, domain)) {
+      groups[domain].push(entity)
+    }
+  }
+  return groups
+}
+
+function mappingsSaveResultMessage(payload) {
+  const sync = payload?.h2Sync
+  if (!sync) {
+    return payload?.validation?.message || 'Mappings saved.'
+  }
+
+  if (sync.ok) {
+    if (sync.restartScheduled) {
+      return sync.restartMessage
+        ? `Mappings saved and synced to H2. H2 is restarting: ${sync.restartMessage}`
+        : 'Mappings saved and synced to H2. H2 is restarting to rebuild Zigbee endpoints.'
+    }
+    if (sync.restartRequired) {
+      return sync.restartMessage
+        ? `Mappings saved and synced to H2. Restart H2 manually: ${sync.restartMessage}`
+        : 'Mappings saved and synced to H2. Restart H2 to rebuild Zigbee endpoints.'
+    }
+    return sync.message ? `Mappings saved and synced to H2. ${sync.message}` : 'Mappings saved and synced to H2.'
+  }
+
+  if (sync.skipped) {
+    return sync.message ? `Mappings saved. H2 sync skipped: ${sync.message}` : 'Mappings saved. H2 sync skipped.'
+  }
+
+  return sync.message ? `Mappings saved. H2 sync failed: ${sync.message}` : 'Mappings saved. H2 sync failed.'
+}
+
+function firmwareVersionFrom(payload) {
+  return payload?.version || payload?.app?.version || ''
+}
+
+function rememberFirmwareVersion(payload) {
+  const version = firmwareVersionFrom(payload)
+  if (!version) {
+    return
+  }
+
+  if (!initialFirmwareVersion.value) {
+    initialFirmwareVersion.value = version
+    return
+  }
+
+  if (version !== initialFirmwareVersion.value) {
+    detectedFirmwareVersion.value = version
+  }
+}
+
+async function load() {
+  error.value = ''
+  loading.value = true
+
+  try {
+    const [healthResponse, configResponse, otaResponse, h2LinkResponse] = await Promise.all([
+      fetch('/api/health', { cache: 'no-store' }),
+      fetch('/api/config', { cache: 'no-store' }),
+      fetch('/api/ota/status', { cache: 'no-store' }),
+      fetch('/api/h2/link-config', { cache: 'no-store' }),
+    ])
+
+    const nextHealth = await readJson(healthResponse, 'Health')
+    health.value = nextHealth
+    config.value = await readJson(configResponse, 'Configuration')
+    ota.value = await readJson(otaResponse, 'OTA status')
+    h2Link.value = await readJson(h2LinkResponse, 'H2 link')
+    rememberFirmwareVersion(nextHealth)
+    const followUpRequests = [fetchUsbDevices(), fetchH2Status(), fetchNetwork()]
+    if (activePage.value === 'devices') {
+      followUpRequests.push(fetchDeviceStates())
+    }
+    if (activePage.value === 'diagnostics') {
+      followUpRequests.push(fetchP4Logs())
+    }
+    await Promise.all(followUpRequests)
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function fetchH2Status() {
+  h2StatusError.value = ''
+  h2StatusLoading.value = true
+
+  try {
+    const response = await fetch('/api/h2/status', { cache: 'no-store' })
+    h2Status.value = await readJson(response, 'H2 status')
+  } catch (err) {
+    h2StatusError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    h2StatusLoading.value = false
+  }
+}
+
+function h2ZigbeePairingInProgress() {
+  const zigbee = h2Status.value?.zigbee
+  return Boolean(zigbee?.pairingRequested || zigbee?.pairingActive)
+}
+
+function shouldPollZigbeePairingStatus() {
+  return Boolean(zigbeePairing.value || h2ZigbeePairingInProgress())
+}
+
+function zigbeePairingInactiveMessage() {
+  const zigbee = h2Status.value?.zigbee
+  if (!zigbee) {
+    return 'Pairing did not start.'
+  }
+  if (zigbee.restartRequired) {
+    return 'Restart H2 to rebuild Zigbee endpoints before pairing.'
+  }
+  if (zigbee.waitingForConfig) {
+    return 'H2 is waiting for endpoint config before pairing.'
+  }
+  if (!zigbee.started) {
+    return 'Zigbee stack is not started.'
+  }
+  if (zigbee.lastEvent && zigbee.lastEvent !== 'no Zigbee signal yet') {
+    return zigbee.lastEvent
+  }
+  return 'Pairing is not active.'
+}
+
+function reconcileZigbeePairingStatus() {
+  const zigbee = h2Status.value?.zigbee
+  if (!zigbeePairMessage.value || !zigbee) {
+    return
+  }
+  if (zigbee.pairingRequested || zigbee.pairingActive) {
+    return
+  }
+  if (zigbee.joined) {
+    zigbeePairMessage.value = 'Zigbee joined.'
+    zigbeePairError.value = ''
+    return
+  }
+
+  zigbeePairMessage.value = ''
+  zigbeePairError.value = zigbeePairingInactiveMessage()
+}
+
+function stopZigbeePairingStatusPolling() {
+  if (zigbeePairingStatusTimer) {
+    window.clearInterval(zigbeePairingStatusTimer)
+    zigbeePairingStatusTimer = 0
+  }
+}
+
+function startZigbeePairingStatusPolling() {
+  if (zigbeePairingStatusTimer) {
+    return
+  }
+
+  zigbeePairingStatusTimer = window.setInterval(async () => {
+    if (h2StatusLoading.value) {
+      return
+    }
+
+    await fetchH2Status()
+    if (!shouldPollZigbeePairingStatus()) {
+      reconcileZigbeePairingStatus()
+      stopZigbeePairingStatusPolling()
+    }
+  }, 5000)
+}
+
+async function startZigbeePairing() {
+  if (zigbeePairing.value) {
+    return
+  }
+
+  zigbeePairError.value = ''
+  zigbeePairMessage.value = ''
+  zigbeePairing.value = true
+
+  try {
+    const response = await fetch('/api/zigbee?action=pair', { method: 'POST' })
+    const result = await readJson(response, 'Zigbee pairing')
+    zigbeePairMessage.value = result?.message || 'Pairing started.'
+    await fetchH2Status()
+    if (h2ZigbeePairingInProgress()) {
+      startZigbeePairingStatusPolling()
+    } else {
+      reconcileZigbeePairingStatus()
+    }
+  } catch (err) {
+    zigbeePairError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    zigbeePairing.value = false
+  }
+}
+
+function h2ZigbeeScanInProgress() {
+  return Boolean(h2Status.value?.zigbee?.scan?.active)
+}
+
+function h2ZigbeeScanFinishedMessage() {
+  const scan = h2Status.value?.zigbee?.scan
+  if (!scan) {
+    return 'Zigbee scan status is unavailable.'
+  }
+
+  const networks = Array.isArray(scan.networks) ? scan.networks : []
+  if (networks.length > 0) {
+    return `Zigbee scan completed: ${networks.length} ${networks.length === 1 ? 'network' : 'networks'} found.`
+  }
+  if (scan.lastEvent && scan.lastEvent !== 'no scan yet') {
+    return scan.lastEvent
+  }
+  return 'Zigbee scan completed: no networks found.'
+}
+
+function stopH2ZigbeeScanStatusPolling() {
+  if (h2ZigbeeScanStatusTimer) {
+    window.clearInterval(h2ZigbeeScanStatusTimer)
+    h2ZigbeeScanStatusTimer = 0
+  }
+}
+
+function startH2ZigbeeScanStatusPolling() {
+  if (h2ZigbeeScanStatusTimer) {
+    return
+  }
+
+  h2ZigbeeScanStatusTimer = window.setInterval(async () => {
+    if (h2StatusLoading.value) {
+      return
+    }
+
+    await fetchH2Status()
+    if (!h2ZigbeeScanInProgress()) {
+      if (!h2StatusError.value) {
+        h2ZigbeeScanMessage.value = h2ZigbeeScanFinishedMessage()
+      }
+      stopH2ZigbeeScanStatusPolling()
+    }
+  }, 2500)
+}
+
+async function startH2ZigbeeScan() {
+  if (h2ZigbeeScanning.value) {
+    return
+  }
+
+  h2ZigbeeScanError.value = ''
+  h2ZigbeeScanMessage.value = ''
+  h2ZigbeeScanning.value = true
+
+  try {
+    const response = await fetch('/api/zigbee?action=scan', { method: 'POST' })
+    const result = await readJson(response, 'Zigbee scan')
+    h2ZigbeeScanMessage.value = result?.message || 'Zigbee scan started.'
+    await fetchH2Status()
+    if (h2ZigbeeScanInProgress()) {
+      startH2ZigbeeScanStatusPolling()
+    } else {
+      h2ZigbeeScanMessage.value = h2ZigbeeScanFinishedMessage()
+    }
+  } catch (err) {
+    h2ZigbeeScanError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    h2ZigbeeScanning.value = false
+  }
+}
+
+async function runZigbeeNetworkAction(action, label) {
+  if (zigbeeNetworkAction.value) {
+    return
+  }
+
+  zigbeeNetworkActionError.value = ''
+  zigbeeNetworkActionMessage.value = ''
+  zigbeeNetworkAction.value = action
+
+  try {
+    const response = await fetch(`/api/zigbee?action=${encodeURIComponent(action)}`, { method: 'POST' })
+    const result = await readJson(response, label)
+    zigbeeNetworkActionMessage.value = result?.message || `${label} accepted.`
+    await fetchH2Status()
+    if (action === 'rejoin' && h2ZigbeePairingInProgress()) {
+      startZigbeePairingStatusPolling()
+    }
+  } catch (err) {
+    zigbeeNetworkActionError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    zigbeeNetworkAction.value = ''
+  }
+}
+
+async function disconnectZigbeeNetwork() {
+  const confirmed = window.confirm(
+    'Disconnect H2 from the current Zigbee network? Reconnecting will require pairing again.',
+  )
+  if (!confirmed) {
+    return
+  }
+
+  stopZigbeePairingStatusPolling()
+  await runZigbeeNetworkAction('leave', 'Zigbee disconnect')
+}
+
+async function reconnectZigbeeNetwork() {
+  await runZigbeeNetworkAction('rejoin', 'Zigbee reconnect')
+}
+
+async function fetchUsbDevices() {
+  usbDevicesError.value = ''
+  usbDevicesLoading.value = true
+
+  try {
+    const response = await fetch('/api/p4/usb/devices', { cache: 'no-store' })
+    usbDevices.value = await readJson(response, 'USB devices')
+  } catch (err) {
+    usbDevicesError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    usbDevicesLoading.value = false
+  }
+}
+
+async function fetchP4Logs() {
+  if (p4LogsLoading.value) {
+    return
+  }
+
+  p4LogsError.value = ''
+  p4LogsLoading.value = true
+
+  try {
+    const response = await fetch('/api/p4/logs?limit=160', { cache: 'no-store' })
+    p4Logs.value = await readJson(response, 'P4 logs')
+  } catch (err) {
+    p4LogsError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    p4LogsLoading.value = false
+  }
+}
+
+function appendP4LogEntry(entry) {
+  if (!entry || typeof entry.sequence !== 'number') {
+    return
+  }
+
+  const current = p4Logs.value ?? { ok: true, capacity: 192, entries: [] }
+  const capacity = current.capacity || 192
+  const entries = [...(Array.isArray(current.entries) ? current.entries : []), entry]
+    .filter((item, index, list) => list.findIndex((candidate) => candidate.sequence === item.sequence) === index)
+    .sort((a, b) => a.sequence - b.sequence)
+    .slice(-capacity)
+
+  p4Logs.value = {
+    ...current,
+    ok: true,
+    count: entries.length,
+    firstSequence: entries[0]?.sequence ?? 0,
+    lastSequence: Math.max(current.lastSequence ?? 0, entry.sequence),
+    entries,
+  }
+}
+
+function handleP4LogEvent(event) {
+  try {
+    appendP4LogEntry(JSON.parse(event.data))
+  } catch (err) {
+    p4LogsError.value = err instanceof Error ? err.message : String(err)
+  }
+}
+
+function handleP4LogOverflow() {
+  fetchP4Logs()
+}
+
+function applyNetworkPayload(payload) {
+  if (payload?.status) {
+    networkStatus.value = payload.status
+  }
+  if (payload?.config) {
+    networkConfig.value = payload.config
+  }
+}
+
+async function fetchNetwork() {
+  networkStatusError.value = ''
+  networkConfigError.value = ''
+  networkStatusLoading.value = true
+  networkConfigLoading.value = true
+
+  try {
+    const response = await fetch('/api/network', { cache: 'no-store' })
+    applyNetworkPayload(await readJson(response, 'Network'))
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    networkStatusError.value = message
+    networkConfigError.value = message
+  } finally {
+    networkStatusLoading.value = false
+    networkConfigLoading.value = false
+  }
+}
+
+async function saveNetworkConfig(payload) {
+  if (networkConfigSaving.value) {
+    return
+  }
+
+  networkConfigSaveError.value = ''
+  networkConfigSaveMessage.value = ''
+  networkConfigSaving.value = true
+
+  try {
+    const response = await fetch('/api/network', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    })
+    applyNetworkPayload(await readJson(response, 'Network configuration save'))
+    networkConfigSaveMessage.value = networkConfig.value?.restartRequired
+      ? 'Network settings saved. Restart required.'
+      : 'Network settings saved.'
+  } catch (err) {
+    networkConfigSaveError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    networkConfigSaving.value = false
+  }
+}
+
+async function refreshNetwork() {
+  await fetchNetwork()
+}
+
+async function checkFirmwareVersion() {
+  if (firmwareUpdateAvailable.value) {
+    return
+  }
+
+  try {
+    const response = await fetch('/api/health', { cache: 'no-store' })
+    const nextHealth = await readJson(response, 'Health')
+    health.value = nextHealth
+    rememberFirmwareVersion(nextHealth)
+  } catch {
+    // The device may be rebooting after OTA. Keep the current UI until it responds again.
+  }
+}
+
+function onFirmwareFileChange(event) {
+  firmwareFile.value = event.target.files?.[0] ?? null
+  uploadError.value = ''
+  uploadMessage.value = ''
+  uploadProgress.value = 0
+}
+
+async function uploadFirmware() {
+  if (!firmwareFile.value || uploading.value) {
+    return
+  }
+
+  uploadError.value = ''
+  uploadMessage.value = ''
+  uploadProgress.value = 0
+  uploading.value = true
+
+  await new Promise((resolve) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', '/api/ota/p4', true)
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream')
+    xhr.setRequestHeader('X-Firmware-Name', firmwareFile.value.name)
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) {
+        uploadProgress.value = Math.round((event.loaded / event.total) * 100)
+      }
+    }
+
+    xhr.onload = () => {
+      uploading.value = false
+      if (xhr.status >= 200 && xhr.status < 300) {
+        uploadProgress.value = 100
+        uploadMessage.value = 'Uploaded. Restarting P4.'
+        window.setTimeout(checkFirmwareVersion, 5000)
+      } else {
+        uploadError.value = xhr.responseText || `Upload failed (${xhr.status})`
+      }
+      resolve()
+    }
+
+    xhr.onerror = () => {
+      uploading.value = false
+      uploadError.value = 'Upload failed'
+      resolve()
+    }
+
+    xhr.onabort = () => {
+      uploading.value = false
+      uploadError.value = 'Upload aborted'
+      resolve()
+    }
+
+    xhr.send(firmwareFile.value)
+  })
+}
+
+async function saveConfig(payload) {
+  if (configSaving.value) {
+    return
+  }
+
+  configSaveError.value = ''
+  configSaveMessage.value = ''
+  configSaving.value = true
+
+  try {
+    const response = await fetch('/api/config', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    })
+
+    config.value = await readJson(response, 'Configuration save')
+    configSaveMessage.value = 'Configuration saved.'
+    await checkFirmwareVersion()
+    if (activePage.value === 'devices') {
+      await fetchDeviceStates()
+    }
+  } catch (err) {
+    configSaveError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    configSaving.value = false
+  }
+}
+
+function downloadJsonFile(payload, filename) {
+  const blob = new Blob([`${JSON.stringify(payload, null, 2)}\n`], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  anchor.click()
+  URL.revokeObjectURL(url)
+}
+
+function safeFilenamePart(value, fallback) {
+  const normalized = String(value || '')
+    .trim()
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  return normalized || fallback
+}
+
+async function downloadConfigBackup() {
+  if (configBackupLoading.value || configRestoring.value) {
+    return
+  }
+
+  configBackupError.value = ''
+  configBackupMessage.value = ''
+  configRestoreError.value = ''
+  configBackupLoading.value = true
+
+  try {
+    const response = await fetch('/api/config/backup', { cache: 'no-store' })
+    const payload = await readJson(response, 'Configuration backup')
+    const device = safeFilenamePart(payload?.config?.bridge?.deviceName ?? config.value?.config?.deviceName, 'zigbee-mirror')
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    downloadJsonFile(payload, `${device}-config-${stamp}.json`)
+    configBackupMessage.value = 'Backup downloaded.'
+  } catch (err) {
+    configBackupError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    configBackupLoading.value = false
+  }
+}
+
+function normalizeBackupSections(payload) {
+  const root = payload?.config && (
+    payload.kind ||
+    payload.schemaVersion ||
+    payload.config.bridge ||
+    payload.config.h2Link ||
+    payload.config.network
+  )
+    ? payload.config
+    : payload?.config ?? payload
+
+  const bridge = root?.bridge ?? (
+    root?.deviceName || root?.ha || root?.mappings ? root : null
+  )
+  const h2Link = root?.h2Link ?? root?.h2 ?? null
+  const network = root?.network ?? root?.networkConfig?.config ?? (
+    root?.mode || root?.ipv4 || root?.dns ? root : null
+  )
+
+  return { bridge, h2Link, network }
+}
+
+async function putJson(url, payload, label) {
+  const response = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  })
+  return readJson(response, label)
+}
+
+async function restoreConfigBackup(file) {
+  if (!file || configRestoring.value || configBackupLoading.value) {
+    return
+  }
+
+  const confirmed = window.confirm('Restore configuration from this backup file? Current P4 settings will be overwritten.')
+  if (!confirmed) {
+    return
+  }
+
+  configBackupError.value = ''
+  configBackupMessage.value = ''
+  configRestoreError.value = ''
+  configRestoreMessage.value = ''
+  configRestoring.value = true
+
+  try {
+    const text = await file.text()
+    const payload = JSON.parse(text)
+    const { bridge, h2Link: h2LinkConfig, network } = normalizeBackupSections(payload)
+    const applied = []
+
+    if (!bridge && !h2LinkConfig?.transport && !network) {
+      throw new Error('Backup file does not contain a supported P4 configuration.')
+    }
+
+    if (bridge) {
+      config.value = await putJson('/api/config', bridge, 'Bridge configuration restore')
+      applied.push('bridge')
+    }
+
+    if (h2LinkConfig?.transport) {
+      h2Link.value = await putJson('/api/h2/link-config', { transport: h2LinkConfig.transport }, 'H2 link restore')
+      applied.push('H2 link')
+    }
+
+    if (network) {
+      const networkPayload = await putJson('/api/network', network, 'Network configuration restore')
+      applyNetworkPayload(networkPayload)
+      applied.push('network')
+    }
+
+    await Promise.all([fetchH2Status(), fetchNetwork(), checkFirmwareVersion()])
+    if (activePage.value === 'devices') {
+      await fetchDeviceStates()
+    }
+
+    const restartNeeded = Boolean(h2Link.value?.requiresRestart || networkConfig.value?.restartRequired)
+    configRestoreMessage.value = restartNeeded
+      ? `Restored ${applied.join(', ')}. Restart P4 to apply pending runtime changes.`
+      : `Restored ${applied.join(', ')}.`
+  } catch (err) {
+    configRestoreError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    configRestoring.value = false
+  }
+}
+
+async function saveMappings(mappings) {
+  if (mappingsSaving.value) {
+    return
+  }
+
+  mappingsSaveError.value = ''
+  mappingsSaveMessage.value = ''
+  mappingsSaving.value = true
+
+  try {
+    const response = await fetch('/api/mappings', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ mappings }),
+    })
+
+    const payload = await readJson(response, 'Mappings save')
+    config.value = {
+      ...(config.value ?? { setupRequired: true, config: {} }),
+      config: {
+        ...(config.value?.config ?? {}),
+        mappings: payload.mappings ?? mappings,
+      },
+    }
+    mappingsSaveMessage.value = mappingsSaveResultMessage(payload)
+    if (payload?.h2Sync?.restartScheduled) {
+      h2Status.value = {
+        ...(h2Status.value ?? {}),
+        reachable: false,
+        message: 'H2 is restarting to rebuild Zigbee endpoints.',
+      }
+      window.setTimeout(fetchH2Status, 4000)
+    } else {
+      await fetchH2Status()
+    }
+    if (activePage.value === 'devices') {
+      await fetchDeviceStates()
+    }
+  } catch (err) {
+    mappingsSaveError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    mappingsSaving.value = false
+  }
+}
+
+async function testHaConnection() {
+  if (haConnectTesting.value) {
+    return
+  }
+
+  haConnectError.value = ''
+  haConnectResult.value = null
+  haConnectTesting.value = true
+
+  try {
+    const response = await fetch('/api/ha/connect-test', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    })
+
+    haConnectResult.value = await readJson(response, 'Home Assistant connection test')
+    await checkFirmwareVersion()
+  } catch (err) {
+    haConnectError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    haConnectTesting.value = false
+  }
+}
+
+async function fetchHaEntities(domain) {
+  const response = await fetch(`/api/ha/entities?domain=${encodeURIComponent(domain)}`, { cache: 'no-store' })
+  const payload = await readJson(response, `Home Assistant ${domain} entities`)
+  haEntities.value = {
+    ...haEntities.value,
+    [domain]: Array.isArray(payload.entities) ? payload.entities : [],
+  }
+}
+
+async function fetchAllHaEntities() {
+  if (haEntitiesLoading.value) {
+    return
+  }
+
+  haEntitiesError.value = ''
+  haEntitiesLoading.value = true
+
+  try {
+    const response = await fetch('/api/ha/entities?domain=all', { cache: 'no-store' })
+    const payload = await readJson(response, 'Home Assistant entities')
+    haEntities.value = groupHaEntitiesByDomain(payload.entities)
+  } catch (err) {
+    haEntitiesError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    haEntitiesLoading.value = false
+  }
+}
+
+async function fetchDeviceStates() {
+  if (deviceStatesLoading.value) {
+    return
+  }
+
+  deviceStatesError.value = ''
+  deviceStatesLoading.value = true
+
+  try {
+    const response = await fetch('/api/devices', { cache: 'no-store' })
+    deviceStates.value = await readJson(response, 'Device states')
+  } catch (err) {
+    deviceStatesError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    deviceStatesLoading.value = false
+  }
+}
+
+async function refreshDevices() {
+  await Promise.all([fetchDeviceStates(), fetchH2Status()])
+}
+
+function setDeviceCommandPending(entityId, pending) {
+  const next = { ...deviceCommandPending.value }
+  if (pending) {
+    next[entityId] = true
+  } else {
+    delete next[entityId]
+  }
+  deviceCommandPending.value = next
+}
+
+async function setDeviceState(payload) {
+  const entityId = payload?.entityId
+  const state = payload?.state
+  if (!entityId || !state || deviceCommandPending.value[entityId]) {
+    return
+  }
+
+  deviceCommandError.value = ''
+  deviceCommandMessage.value = ''
+  setDeviceCommandPending(entityId, true)
+
+  try {
+    const response = await fetch('/api/devices', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ entityId, state }),
+    })
+    const result = await readJson(response, 'Device state command')
+    deviceCommandMessage.value = result?.message || `Device command sent: ${state}.`
+    await refreshDevices()
+  } catch (err) {
+    deviceCommandError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    setDeviceCommandPending(entityId, false)
+  }
+}
+
+function onH2FirmwareFileChange(event) {
+  h2FirmwareFile.value = event.target.files?.[0] ?? null
+  h2UploadError.value = ''
+  h2UploadMessage.value = ''
+  h2UploadProgress.value = 0
+  resetH2UploadStats(h2FirmwareFile.value)
+}
+
+function resetH2UploadStats(file = null) {
+  h2UploadStats.value = {
+    loadedBytes: 0,
+    totalBytes: Number(file?.size ?? 0),
+    startedAt: 0,
+    updatedAt: 0,
+    finishedAt: 0,
+  }
+}
+
+function startH2UploadStats(file) {
+  const now = Date.now()
+  h2UploadStats.value = {
+    loadedBytes: 0,
+    totalBytes: Number(file?.size ?? 0),
+    startedAt: now,
+    updatedAt: now,
+    finishedAt: 0,
+  }
+}
+
+function updateH2UploadStats(loadedBytes, totalBytes) {
+  h2UploadStats.value = {
+    ...h2UploadStats.value,
+    loadedBytes: Math.max(0, Number(loadedBytes) || 0),
+    totalBytes: Math.max(h2UploadStats.value.totalBytes, Number(totalBytes) || 0),
+    updatedAt: Date.now(),
+  }
+}
+
+function finishH2UploadStats() {
+  h2UploadStats.value = {
+    ...h2UploadStats.value,
+    finishedAt: Date.now(),
+  }
+}
+
+async function uploadH2Firmware() {
+  if (!h2FirmwareFile.value || h2Uploading.value) {
+    return
+  }
+
+  h2UploadError.value = ''
+  h2UploadMessage.value = ''
+  h2UploadProgress.value = 0
+  startH2UploadStats(h2FirmwareFile.value)
+  h2Uploading.value = true
+
+  await new Promise((resolve) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', '/api/firmware/h2', true)
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream')
+    xhr.setRequestHeader('X-Firmware-Name', h2FirmwareFile.value.name)
+
+    xhr.upload.onprogress = (event) => {
+      const totalBytes = event.lengthComputable ? event.total : h2FirmwareFile.value?.size
+      updateH2UploadStats(event.loaded, totalBytes)
+      if (event.lengthComputable) {
+        h2UploadProgress.value = Math.round((event.loaded / event.total) * 100)
+      }
+    }
+
+    xhr.onload = () => {
+      finishH2UploadStats()
+      h2Uploading.value = false
+      if (xhr.status >= 200 && xhr.status < 300) {
+        h2UploadProgress.value = 100
+        updateH2UploadStats(h2FirmwareFile.value.size, h2FirmwareFile.value.size)
+        h2UploadMessage.value = 'Uploaded to H2. H2 is restarting.'
+        window.setTimeout(fetchH2Status, 4000)
+      } else {
+        h2UploadError.value = xhr.responseText || `H2 upload failed (${xhr.status})`
+      }
+      resolve()
+    }
+
+    xhr.onerror = () => {
+      finishH2UploadStats()
+      h2Uploading.value = false
+      h2UploadError.value = 'H2 upload failed'
+      resolve()
+    }
+
+    xhr.onabort = () => {
+      finishH2UploadStats()
+      h2Uploading.value = false
+      h2UploadError.value = 'H2 upload aborted'
+      resolve()
+    }
+
+    xhr.send(h2FirmwareFile.value)
+  })
+}
+
+async function saveH2Link(transport) {
+  if (!transport || h2LinkSaving.value) {
+    return
+  }
+
+  h2LinkError.value = ''
+  h2LinkMessage.value = ''
+  p4RestartError.value = ''
+  p4RestartMessage.value = ''
+  h2LinkSaving.value = true
+
+  try {
+    const response = await fetch('/api/h2/link-config', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ transport }),
+    })
+
+    h2Link.value = await readJson(response, 'H2 link save')
+    h2LinkMessage.value = 'H2 connection saved. Restart P4 to apply USB role changes.'
+    if (health.value) {
+      health.value = { ...health.value, h2LinkTransport: h2Link.value.transport }
+    }
+    await fetchH2Status()
+  } catch (err) {
+    h2LinkError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    h2LinkSaving.value = false
+  }
+}
+
+async function restartP4() {
+  if (p4Restarting.value) {
+    return
+  }
+
+  p4RestartError.value = ''
+  p4RestartMessage.value = ''
+  p4Restarting.value = true
+
+  try {
+    const response = await fetch('/api/p4/restart', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    })
+
+    await readJson(response, 'P4 restart')
+    p4RestartMessage.value = 'Restarting P4.'
+    window.setTimeout(checkFirmwareVersion, 5000)
+  } catch (err) {
+    p4RestartError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    p4Restarting.value = false
+  }
+}
+
+async function restartH2() {
+  if (h2Restarting.value) {
+    return
+  }
+
+  h2RestartError.value = ''
+  h2RestartMessage.value = ''
+  h2Restarting.value = true
+
+  try {
+    const response = await fetch('/api/h2/restart', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    })
+
+    const result = await readJson(response, 'H2 restart')
+    h2RestartMessage.value = result?.message || 'Restarting H2.'
+    h2Status.value = {
+      ...(h2Status.value ?? {}),
+      reachable: false,
+      message: 'H2 is restarting.',
+    }
+    window.setTimeout(fetchH2Status, 4000)
+  } catch (err) {
+    h2RestartError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    h2Restarting.value = false
+  }
+}
+
+function stopDeviceStatesPolling() {
+  if (deviceStatesTimer) {
+    window.clearInterval(deviceStatesTimer)
+    deviceStatesTimer = 0
+  }
+}
+
+function startDeviceStatesPolling() {
+  if (deviceStatesTimer) {
+    return
+  }
+
+  deviceStatesTimer = window.setInterval(() => {
+    if (activePage.value !== 'devices' || deviceStatesLoading.value) {
+      return
+    }
+    fetchDeviceStates()
+  }, deviceStatesRefreshIntervalMs)
+}
+
+function stopP4LogsStream() {
+  if (p4LogsEventSource) {
+    p4LogsEventSource.close()
+    p4LogsEventSource = null
+  }
+  p4LogsStreaming.value = false
+}
+
+function startP4LogsStream() {
+  if (p4LogsEventSource || typeof window.EventSource !== 'function') {
+    return
+  }
+
+  const since = p4Logs.value?.lastSequence ?? 0
+  const source = new window.EventSource(`/api/p4/logs/events?since=${encodeURIComponent(since)}`)
+  p4LogsEventSource = source
+
+  source.addEventListener('open', () => {
+    p4LogsStreaming.value = true
+    p4LogsError.value = ''
+  })
+  source.addEventListener('hello', () => {
+    p4LogsStreaming.value = true
+  })
+  source.addEventListener('log', handleP4LogEvent)
+  source.addEventListener('overflow', handleP4LogOverflow)
+  source.addEventListener('close', () => {
+    stopP4LogsStream()
+    if (activePage.value === 'diagnostics') {
+      window.setTimeout(startP4LogsStream, 1000)
+    }
+  })
+  source.addEventListener('error', () => {
+    p4LogsStreaming.value = false
+    p4LogsError.value = 'P4 log stream disconnected; reconnecting.'
+  })
+}
+
+function setActivePage(id) {
+  const item = findNavigationItem(id, visibleNavigationItems.value)
+  activePage.value = item.id
+
+  if (item.route && window.location.hash !== item.route) {
+    window.history.replaceState(null, '', item.route)
+  }
+
+  if (item.id === 'devices') {
+    fetchDeviceStates()
+    startDeviceStatesPolling()
+  } else {
+    stopDeviceStatesPolling()
+  }
+
+  if (item.id === 'diagnostics') {
+    fetchP4Logs().finally(startP4LogsStream)
+  } else {
+    stopP4LogsStream()
+  }
+}
+
+function setUiMode(mode) {
+  if (!Object.prototype.hasOwnProperty.call(uiModeRank, mode)) {
+    return
+  }
+
+  uiMode.value = mode
+  persistUiMode(mode)
+
+  if (!flattenNavigationItems(visibleNavigationItems.value).some((item) => item.id === activePage.value)) {
+    setActivePage('overview')
+  }
+}
+
+function restorePageFromHash() {
+  const id = window.location.hash.replace('#', '')
+  if (id) {
+    setActivePage(id)
+  }
+}
+
+function reloadUi() {
+  const hash = window.location.hash
+  window.location.replace(`${window.location.pathname}?ui_reload=${Date.now()}${hash}`)
+}
+
+function onVisibilityChange() {
+  if (!document.hidden) {
+    checkFirmwareVersion()
+    if (activePage.value === 'devices') {
+      fetchDeviceStates()
+    }
+    if (activePage.value === 'diagnostics') {
+      fetchP4Logs()
+      startP4LogsStream()
+    }
+  }
+}
+
+onMounted(() => {
+  restorePageFromHash()
+  load()
+  versionCheckTimer = window.setInterval(checkFirmwareVersion, versionCheckIntervalMs)
+  window.addEventListener('focus', checkFirmwareVersion)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+})
+
+onBeforeUnmount(() => {
+  if (versionCheckTimer) {
+    window.clearInterval(versionCheckTimer)
+  }
+  stopZigbeePairingStatusPolling()
+  stopH2ZigbeeScanStatusPolling()
+  stopDeviceStatesPolling()
+  stopP4LogsStream()
+  window.removeEventListener('focus', checkFirmwareVersion)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+})
+</script>
+
+<template>
+  <AppLayout
+    :navigation-items="visibleNavigationItems"
+    :active-id="currentPage.id"
+    :loading="loading"
+    :ui-mode="uiMode"
+    @navigate="setActivePage"
+    @refresh="load"
+    @change-ui-mode="setUiMode"
+  >
+    <FirmwareUpdateNotice
+      v-if="firmwareUpdateAvailable"
+      :current-version="initialFirmwareVersion"
+      :detected-version="detectedFirmwareVersion"
+      @reload="reloadUi"
+    />
+
+    <ErrorState v-if="error" title="Request failed" :message="error" />
+
+    <OverviewPage
+      v-if="currentPage.id === 'overview'"
+      :health="health"
+      :config="config"
+      :h2-link="h2Link"
+      :h2-status="h2Status"
+      :ota="ota"
+      :loading="loading"
+      @navigate="setActivePage"
+      @refresh="load"
+    />
+
+    <SetupPage
+      v-else-if="currentPage.id === 'setup'"
+      :health="health"
+      :config="config"
+      :h2-link="h2Link"
+      :h2-status="h2Status"
+      :saving="configSaving"
+      :save-error="configSaveError"
+      :save-message="configSaveMessage"
+      :backup-loading="configBackupLoading"
+      :backup-error="configBackupError"
+      :backup-message="configBackupMessage"
+      :restoring="configRestoring"
+      :restore-error="configRestoreError"
+      :restore-message="configRestoreMessage"
+      :ha-connect-testing="haConnectTesting"
+      :ha-connect-error="haConnectError"
+      :ha-connect-result="haConnectResult"
+      @navigate="setActivePage"
+      @save="saveConfig"
+      @backup="downloadConfigBackup"
+      @restore="restoreConfigBackup"
+      @test-ha="testHaConnection"
+    />
+
+    <MappingsPage
+      v-else-if="currentPage.id === 'mappings'"
+      :config="config"
+      :ui-mode="uiMode"
+      :saving="mappingsSaving"
+      :save-error="mappingsSaveError"
+      :save-message="mappingsSaveMessage"
+      :ha-entities="haEntities"
+      :ha-entities-loading="haEntitiesLoading"
+      :ha-entities-error="haEntitiesError"
+      @save="saveMappings"
+      @refresh-entities="fetchAllHaEntities"
+    />
+
+    <DeviceStatePage
+      v-else-if="currentPage.id === 'devices'"
+      :device-states="deviceStates"
+      :config="config"
+      :health="health"
+      :h2-status="h2Status"
+      :loading="deviceStatesLoading"
+      :error="deviceStatesError"
+      :command-pending="deviceCommandPending"
+      :command-error="deviceCommandError"
+      :command-message="deviceCommandMessage"
+      @refresh="refreshDevices"
+      @set-state="setDeviceState"
+    />
+
+    <NetworkPage
+      v-else-if="currentPage.id === 'network'"
+      :network-config="networkConfig"
+      :network-status="networkStatus"
+      :loading="networkConfigLoading || networkStatusLoading"
+      :saving="networkConfigSaving"
+      :restarting="p4Restarting"
+      :save-error="networkConfigSaveError"
+      :save-message="networkConfigSaveMessage"
+      :restart-error="p4RestartError"
+      :restart-message="p4RestartMessage"
+      :network-config-error="networkConfigError"
+      :network-status-error="networkStatusError"
+      @save="saveNetworkConfig"
+      @restart="restartP4"
+      @refresh="refreshNetwork"
+    />
+
+    <FirmwarePage
+      v-else-if="currentPage.id === 'firmware'"
+      :ota="ota"
+      :firmware-file="firmwareFile"
+      :upload-error="uploadError"
+      :upload-message="uploadMessage"
+      :upload-progress="uploadProgress"
+      :uploading="uploading"
+      :h2-link="h2Link"
+      :h2-status="h2Status"
+      :h2-firmware-file="h2FirmwareFile"
+      :h2-upload-error="h2UploadError"
+      :h2-upload-message="h2UploadMessage"
+      :h2-upload-progress="h2UploadProgress"
+      :h2-upload-stats="h2UploadStats"
+      :h2-uploading="h2Uploading"
+      :ui-mode="uiMode"
+      @file-change="onFirmwareFileChange"
+      @upload="uploadFirmware"
+      @h2-file-change="onH2FirmwareFileChange"
+      @h2-upload="uploadH2Firmware"
+    />
+
+    <H2ConnectionPage
+      v-else-if="currentPage.id === 'connections'"
+      :health="health"
+      :config="config"
+      :h2-link="h2Link"
+      :h2-status="h2Status"
+      :ui-mode="uiMode"
+      :saving="h2LinkSaving"
+      :restarting="p4Restarting"
+      :save-error="h2LinkError"
+      :save-message="h2LinkMessage"
+      :restart-error="p4RestartError"
+      :restart-message="p4RestartMessage"
+      :h2-restarting="h2Restarting"
+      :h2-restart-error="h2RestartError"
+      :h2-restart-message="h2RestartMessage"
+      :h2-status-error="h2StatusError"
+      :h2-status-loading="h2StatusLoading"
+      :zigbee-pairing="zigbeePairing"
+      :zigbee-pair-error="zigbeePairError"
+      :zigbee-pair-message="zigbeePairMessage"
+      :h2-zigbee-scanning="h2ZigbeeScanning"
+      :h2-zigbee-scan-error="h2ZigbeeScanError"
+      :h2-zigbee-scan-message="h2ZigbeeScanMessage"
+      :zigbee-network-action="zigbeeNetworkAction"
+      :zigbee-network-action-error="zigbeeNetworkActionError"
+      :zigbee-network-action-message="zigbeeNetworkActionMessage"
+      :usb-devices="usbDevices"
+      :usb-devices-error="usbDevicesError"
+      :usb-devices-loading="usbDevicesLoading"
+      @save="saveH2Link"
+      @restart="restartP4"
+      @restart-h2="restartH2"
+      @start-zigbee-pairing="startZigbeePairing"
+      @start-h2-zigbee-scan="startH2ZigbeeScan"
+      @disconnect-zigbee-network="disconnectZigbeeNetwork"
+      @reconnect-zigbee-network="reconnectZigbeeNetwork"
+      @refresh-h2-status="fetchH2Status"
+      @refresh-usb-devices="fetchUsbDevices"
+    />
+
+    <DiagnosticsPage
+      v-else-if="currentPage.id === 'diagnostics'"
+      :health="health"
+      :config="config"
+      :ota="ota"
+      :h2-link="h2Link"
+      :h2-status="h2Status"
+      :network-status="networkStatus"
+      :usb-devices="usbDevices"
+      :p4-logs="p4Logs"
+      :loading="loading"
+      :h2-status-error="h2StatusError"
+      :network-status-error="networkStatusError"
+      :network-status-loading="networkStatusLoading"
+      :usb-devices-error="usbDevicesError"
+      :p4-logs-error="p4LogsError"
+      :p4-logs-loading="p4LogsLoading"
+      :p4-logs-streaming="p4LogsStreaming"
+      @refresh="load"
+      @refresh-logs="fetchP4Logs"
+    />
+  </AppLayout>
+</template>
