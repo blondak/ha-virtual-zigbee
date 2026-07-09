@@ -16,3 +16,8 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
 CONFIG_ESP_TLS_INSECURE=y
 CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=y
+
+# The P4 keeps the UI HTTP server, optional SSE log stream, HA WebSocket,
+# and short-lived HA REST calls active at the same time. ESP-IDF defaults to
+# 10 sockets, which is too tight once browser keep-alive connections are open.
+CONFIG_LWIP_MAX_SOCKETS=24
