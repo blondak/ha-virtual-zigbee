@@ -20,11 +20,15 @@ CRC      2 bytes  CRC-16/CCITT over VERSION..PAYLOAD
 | 2 | EndpointConfig | P4 -> H2 |
 | 3 | SetOnOff | P4 -> H2 |
 | 4 | SetLevel | P4 -> H2 |
-| 5 | StateReport | H2 -> P4 |
+| 5 | StateReport | P4 -> H2 |
 | 6 | ZigbeeCommand | H2 -> P4 |
 | 7 | Status | both |
 | 8 | Error | both |
 | 9 | Control | P4 -> H2 |
+
+The current runtime uses `EndpointConfig`, `StateReport`, `ZigbeeCommand`,
+`Status`/`Error`, and `Control`. `SetOnOff` and `SetLevel` are reserved frame
+types and are not used by the current P4/H2 runtime.
 
 ## ZigbeeCommand payload
 
@@ -38,6 +42,17 @@ on: u8          0=off, non-zero=on
 
 The P4 maps this to the configured Home Assistant entity and calls
 `/api/services/<domain>/turn_on` or `/api/services/<domain>/turn_off`.
+
+## StateReport payload
+
+`StateReport` carries the confirmed Home Assistant On/Off state from P4 to H2.
+The H2 applies it to the active Zigbee On/Off attribute and reports the value to
+the Zigbee network when joined. It uses the same shared OnOff payload:
+
+```text
+endpoint_id: u8
+on: u8          0=off, non-zero=on
+```
 
 ## EndpointConfig payload
 
@@ -163,6 +178,8 @@ the same sequence id.
 | 0x30 | zigbee_pair | P4 -> H2 |
 | 0x31 | restart | P4 -> H2 |
 | 0x32 | zigbee_scan | P4 -> H2 |
+| 0x33 | zigbee_leave | P4 -> H2 |
+| 0x34 | zigbee_rejoin | P4 -> H2 |
 
 `zigbee_pair` starts Zigbee network steering only when the H2 Zigbee stack is
 already started. Payload:
@@ -192,3 +209,22 @@ scan_duration: u8
 ```
 
 Older one-byte payloads are accepted and use the firmware defaults.
+
+`zigbee_leave` asks H2 to leave/reset the current Zigbee network state, cancel
+any active pairing window, and require pairing again:
+
+```text
+command: u8 = 0x33
+```
+
+`zigbee_rejoin` asks H2 to reconnect. If H2 is already joined it schedules a
+device announcement on the current network; if it is not joined it starts a
+bounded pairing window like `zigbee_pair`:
+
+```text
+command: u8 = 0x34
+window_seconds: u16
+```
+
+Older one-byte `zigbee_rejoin` payloads are accepted as the default 180 second
+window.

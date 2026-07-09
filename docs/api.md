@@ -1,8 +1,8 @@
 # P4 Local API Contract
 
-All mutating endpoints are intended to require an authenticated admin session.
-The first implementation pass only exposes the health/config skeleton; the
-remaining routes document the target contract.
+`GET /api/health` and `GET /api/auth/status` are available before login. Most
+other API endpoints require an authenticated admin session. Mutating application
+endpoints also require the `X-CSRF-Token` value returned by setup/login/status.
 
 ## Auth
 
@@ -13,20 +13,21 @@ remaining routes document the target contract.
 
 ## Configuration
 
+- `GET /api/health`
 - `GET /api/config`
 - `PUT /api/config`
 - `GET /api/config/backup`
-- `GET /api/mappings`
 - `PUT /api/mappings`
 - `GET /api/h2/link-config`
 - `PUT /api/h2/link-config`
 - `GET /api/h2/status`
-- `GET /api/network/status`
-- `GET /api/network/config`
-- `PUT /api/network/config`
+- `GET /api/network`
+- `PUT /api/network`
 - `GET /api/p4/usb-mode`
 - `PUT /api/p4/usb-mode`
 - `GET /api/p4/usb/devices`
+- `GET /api/p4/logs`
+- `GET /api/p4/logs/events`
 - `POST /api/p4/restart`
 
 `/api/config` persists the local bridge configuration in P4 NVS. Responses use
@@ -86,9 +87,10 @@ certificate verification.
 `ha.skipCertCommonNameCheck` skips hostname/CN validation while still allowing
 certificate-chain validation in `system` or `custom_ca` mode.
 
-`/api/mappings` persists the Zigbee endpoint plan in P4 NVS. `GET` returns
-`{"mappings":[...],"validation":{"ok":bool,"message":string}}`. `PUT` accepts
-either a bare mapping array or an object wrapper:
+`/api/mappings` persists the Zigbee endpoint plan in P4 NVS. `PUT` accepts
+either a bare mapping array or an object wrapper and returns
+`{"mappings":[...],"validation":{"ok":bool,"message":string}}`. Current mappings
+are also returned as `config.mappings` by `GET /api/config`.
 
 ```json
 {
@@ -111,24 +113,27 @@ they are saved.
 After a successful `PUT`, the P4 also attempts to push the endpoint config to
 the H2 over the active `uart_gpio` runtime link. Save remains successful if the
 H2 is offline or another transport is active; the response includes `h2Sync`
-with `attempted`, `skipped`, `ok`, `sequence`, `mappingCount`, `statusCode`,
-`err`, and `message`.
+with `attempted`, `skipped`, `ok`, `restartRequired`, `restartScheduled`,
+`sequence`, `restartSequence`, `mappingCount`, `statusCode`, `err`,
+`restartErr`, `message`, and `restartMessage`.
 
 `/api/h2/link-config` stores the selected P4 <-> H2 transport in P4 NVS. The
-first supported profiles are `uart_gpio` for direct UART/GPIO wiring and
-`usb_serial_jtag` for the direct USB-C host/device link. The selected H2
-transport also updates the lower-level P4 USB role as needed. Responses include
-the active UART wiring block for `uart_gpio`; the default P4 mapping is UART1
-with TX on GPIO20 and RX on GPIO21, matching P4 GPIO20 -> H2 GPIO23/U0RXD and
-P4 GPIO21 <- H2 GPIO24/U0TXD.
+available profiles are returned in `supportedTransports`. The default build
+exposes `uart_gpio` for direct UART/GPIO wiring; builds with P4 USB host runtime
+enabled may also expose `usb_serial_jtag` for a direct USB-C host/device link.
+The selected H2 transport also updates the lower-level P4 USB role as needed.
+Responses include the active UART wiring block for `uart_gpio`; the default P4
+mapping is UART1 with TX on GPIO20 and RX on GPIO21, matching P4 GPIO20 ->
+H2 GPIO23/U0RXD and P4 GPIO21 <- H2 GPIO24/U0TXD.
 
 `/api/p4/usb-mode` is the lower-level P4 USB role API kept for diagnostics and
-backward compatibility. It stores the selected P4 USB role in P4 NVS. The first
-supported modes are `device_serial_jtag` and `host_h2_serial_jtag`. Responses
-include `mode`, `activeMode`, `requiresRestart`, `hostInstalled`, and
-`supportedModes`; switching the active USB role is applied on the next P4
-restart. When `host_h2_serial_jtag` is active at boot, the P4 installs the
-ESP-IDF USB Host stack for the USB OTG port.
+backward compatibility. It stores the selected P4 USB role in P4 NVS. The
+default mode is `device_serial_jtag`; `host_h2_serial_jtag` is returned in
+`supportedModes` only when the firmware was built with P4 USB host runtime
+enabled. Responses include `mode`, `activeMode`, `requiresRestart`,
+`hostInstalled`, and `supportedModes`; switching the active USB role is applied
+on the next P4 restart. When `host_h2_serial_jtag` is active at boot, the P4
+installs the ESP-IDF USB Host stack for the USB OTG port.
 
 `/api/p4/usb/devices` returns the current P4 USB host diagnostic state. When the
 host stack is inactive it returns `hostInstalled:false` and an empty `devices`
@@ -148,46 +153,27 @@ the active transport is not `uart_gpio`, the P4 UART runtime is inactive, or the
 H2 does not answer, the endpoint still returns HTTP 200 with `reachable:false`
 and a diagnostic `message`.
 
-`/api/network/status` returns read-only P4 network diagnostics for the active
-Ethernet interface:
+`GET /api/network` returns the stored Ethernet configuration and read-only P4
+network diagnostics for the active Ethernet interface:
 
 ```json
 {
   "ok": true,
-  "interface": {
-    "present": true,
-    "up": true,
-    "name": "en0",
-    "hostname": "zigbee-mirror"
-  },
-  "ethernet": {
-    "started": true,
-    "linkUp": true,
-    "mac": "aa:bb:cc:dd:ee:ff"
-  },
-  "ipv4": {
-    "address": "192.168.1.42",
-    "netmask": "255.255.255.0",
-    "gateway": "192.168.1.1"
-  },
-  "dns": {
-    "main": "192.168.1.1",
-    "backup": null,
-    "fallback": null
-  }
-}
-```
-
-`/api/network/config` persists Ethernet settings in P4 NVS. `GET` returns the
-stored config and whether it differs from the boot-applied runtime config:
-
-```json
-{
-  "ok": true,
-  "restartRequired": false,
-  "config": {
-    "mode": "static",
-    "hostname": "zigbee-mirror",
+  "status": {
+    "ok": true,
+    "interface": {
+      "present": true,
+      "up": true,
+      "name": "en0",
+      "hostname": "zigbee-mirror"
+    },
+    "ethernet": {
+      "started": true,
+      "linkUp": true,
+      "ipv4Ready": true,
+      "readyState": "ready",
+      "mac": "aa:bb:cc:dd:ee:ff"
+    },
     "ipv4": {
       "address": "192.168.1.42",
       "netmask": "255.255.255.0",
@@ -195,18 +181,40 @@ stored config and whether it differs from the boot-applied runtime config:
     },
     "dns": {
       "main": "192.168.1.1",
-      "backup": "1.1.1.1",
-      "fallback": "8.8.8.8"
+      "backup": null,
+      "fallback": null
+    }
+  },
+  "config": {
+    "ok": true,
+    "restartRequired": false,
+    "config": {
+      "mode": "static",
+      "hostname": "zigbee-mirror",
+      "ipv4": {
+        "address": "192.168.1.42",
+        "netmask": "255.255.255.0",
+        "gateway": "192.168.1.1"
+      },
+      "dns": {
+        "main": "192.168.1.1",
+        "backup": "1.1.1.1",
+        "fallback": "8.8.8.8"
+      }
     }
   }
 }
 ```
 
-`PUT /api/network/config` accepts the same `config` object, or the config object
-as the request root. Supported modes are `dhcp` and `static`. Static mode
-requires `ipv4.address`, `ipv4.netmask`, and `ipv4.gateway`. DNS values are
-optional IPv4 addresses. Saved network changes are applied on the next P4
-restart.
+`PUT /api/network` persists Ethernet settings in P4 NVS. It accepts the same
+`config` object, or the config object as the request root. Supported modes are
+`dhcp` and `static`. Static mode requires `ipv4.address`, `ipv4.netmask`, and
+`ipv4.gateway`. DNS values are optional IPv4 addresses. Saved network changes
+are applied on the next P4 restart.
+
+`GET /api/p4/logs?since=0&limit=120` returns the recent in-memory P4 web log
+buffer. `GET /api/p4/logs/events?since=0` opens a Server-Sent Events stream for
+new log entries; `Last-Event-ID` is also accepted as the resume sequence.
 
 `POST /api/p4/restart` schedules a P4 restart and returns
 `{"ok":true,"restart":true}` before closing the connection.
@@ -218,6 +226,8 @@ restart.
 - `GET /api/ha/entities?domain=light`
 - `GET /api/ha/entities?domain=sensor`
 - `GET /api/ha/entities?domain=binary_sensor`
+- `GET /api/devices`
+- `POST /api/devices`
 
 `POST /api/ha/connect-test` verifies the stored Home Assistant URL and
 long-lived access token by calling the HA REST API root. It returns:
@@ -280,11 +290,28 @@ Supported domains are `all`, `switch`, `light`, `sensor`, and `binary_sensor`.
 Sensor entities include inferred `sensorKind` values used by the Zigbee
 endpoint planner.
 
+`GET /api/devices` returns the saved mappings with current Home Assistant state
+lookups for state-capable mappings. `switch`, `light`, `sensor`, and
+`binary_sensor` mappings are state-capable; only `switch` and `light` are
+controllable from this endpoint. `POST /api/devices` accepts:
+
+```json
+{
+  "entityId": "switch.demo",
+  "state": "on"
+}
+```
+
+`state` may be `on`/`off`, `true`/`false`, or `1`/`0`. The P4 maps the entity
+back to its endpoint and calls the corresponding Home Assistant service.
+
 ## Zigbee
 
-- `POST /api/zigbee/pair`
+- `POST /api/zigbee?action=pair`
+- `POST /api/zigbee?action=scan`
+- `POST /api/zigbee?action=leave`
+- `POST /api/zigbee?action=rejoin`
 - `POST /api/h2/restart`
-- `POST /api/h2/zigbee-scan`
 
 `GET /api/h2/status` reports the H2 runtime agent state. When reachable, the
 response includes `endpointConfig.count` and `endpointConfig.revision`, showing
@@ -333,29 +360,36 @@ how many endpoint mappings the H2 has accepted over UART. It also includes a
 ```
 
 The H2 firmware currently starts the ESP Zigbee stack as a router. It waits for
-the first `switch` mapping before registering the first On/Off endpoint. It
-does not start network steering automatically; `POST /api/zigbee/pair` sends an
-explicit 180 second pairing request to H2. H2 cancels network steering when the
-window expires. The Zigbee coordinator still needs permit-join enabled
-separately in Home Assistant/ZHA/Zigbee2MQTT. During the pairing window, H2
-keeps retrying network steering after transient failures and reports the latest
-BDB commissioning status in `zigbee.lastEvent`.
+the first `switch` mapping before registering the first Zigbee Mains Power
+Outlet / On/Off endpoint. It does not start network steering automatically;
+`POST /api/zigbee?action=pair` sends an explicit 180 second pairing request to
+H2. H2 cancels network steering when the window expires. The Zigbee coordinator
+still needs permit-join enabled separately in Home Assistant/ZHA/Zigbee2MQTT.
+During the pairing window, H2 keeps retrying network steering after transient
+failures and reports the latest BDB commissioning status in `zigbee.lastEvent`.
 
-If H2 reports `zigbee.restartRequired:true`, `/api/zigbee/pair` returns
-`409 Conflict` and the H2 rejects the UART command. Restart or power-cycle H2
-first so the Zigbee endpoint table is rebuilt before network steering starts.
+If H2 reports `zigbee.restartRequired:true`, `POST /api/zigbee?action=pair` and
+`POST /api/zigbee?action=rejoin` return `409 Conflict` and the H2 rejects the
+UART command. Restart or power-cycle H2 first so the Zigbee endpoint table is
+rebuilt before network steering starts.
 
 `POST /api/h2/restart` sends the H2 UART `restart` command and returns after
 H2 ACKs the request. It requires the `uart_gpio` H2 transport. When endpoint
 mapping sync changes an already running Zigbee stack, P4 schedules this H2
 restart automatically and reports it in `h2Sync.restartScheduled`.
 
-`POST /api/h2/zigbee-scan` sends a diagnostic active-scan command to H2 over
+`POST /api/zigbee?action=scan` sends a diagnostic active-scan command to H2 over
 the UART runtime link. The command scans Zigbee channels 11-26 and stores the
 latest results in `zigbee.scan`. Each discovered network reports `panIdHex`,
 `extendedPanId`, `channel`, `permitJoining`, `routerCapacity`, and
 `endDeviceCapacity`; this distinguishes "H2 hears no network" from "a network
 is visible but currently does not allow this router to join".
+
+`POST /api/zigbee?action=leave` asks H2 to leave/reset the current Zigbee
+network state. `POST /api/zigbee?action=rejoin` either announces the already
+joined device on its current network or opens a bounded reconnect pairing
+window when H2 is not joined. The aliases `disconnect` and `reconnect` are also
+accepted for `leave` and `rejoin`.
 
 The `lastSignal*`, `lastStatus*`, and `lastEvent` fields are diagnostics for
 failed joins. If the UI shows `Pair state` as closed immediately after pressing
