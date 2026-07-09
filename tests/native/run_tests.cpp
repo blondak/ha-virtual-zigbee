@@ -176,6 +176,7 @@ void test_ota_protocol_payloads()
     info.zigbee_restart_required = false;
     info.zigbee_waiting_for_config = false;
     info.zigbee_endpoint_id = 11;
+    info.zigbee_active_endpoints = {11, 12, 13};
     info.zigbee_commands_received = 42;
     info.zigbee_pairing_requested = true;
     info.zigbee_pairing_active = true;
@@ -209,6 +210,8 @@ void test_ota_protocol_payloads()
     expect(!parsed_info.zigbee_restart_required, "OTA info Zigbee restart flag round trips");
     expect(!parsed_info.zigbee_waiting_for_config, "OTA info Zigbee waiting flag round trips");
     expect(parsed_info.zigbee_endpoint_id == 11, "OTA info Zigbee endpoint round trips");
+    expect(parsed_info.zigbee_active_endpoints == std::vector<uint8_t>({11, 12, 13}),
+           "OTA info Zigbee active endpoints round trip");
     expect(parsed_info.zigbee_commands_received == 42, "OTA info Zigbee command count round trips");
     expect(parsed_info.zigbee_pairing_requested, "OTA info Zigbee pairing request flag round trips");
     expect(parsed_info.zigbee_pairing_active, "OTA info Zigbee pairing active flag round trips");
@@ -226,6 +229,14 @@ void test_ota_protocol_payloads()
            "OTA info Zigbee last status name round trips");
     expect(parsed_info.zigbee_last_event == "Zigbee network steering failed: ESP_ERR_TIMEOUT",
            "OTA info Zigbee last event round trips");
+
+    std::vector<uint8_t> legacy_info_payload = info_payload;
+    legacy_info_payload.resize(legacy_info_payload.size() - 1 - info.zigbee_active_endpoints.size());
+    InfoPayload parsed_legacy_info;
+    expect(parse_info_response_payload(legacy_info_payload, &parsed_legacy_info),
+           "OTA info payload without active endpoint suffix parses");
+    expect(parsed_legacy_info.zigbee_active_endpoints.empty(),
+           "OTA info legacy payload omits active endpoint list");
 
     const std::vector<uint8_t> pair_payload = make_zigbee_pair_payload();
     expect(pair_payload.size() == 3 && pair_payload[0] == kCommandZigbeePair, "Zigbee pair payload is encoded");

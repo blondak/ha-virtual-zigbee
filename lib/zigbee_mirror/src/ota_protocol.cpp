@@ -153,6 +153,7 @@ std::vector<uint8_t> make_info_response_payload(const InfoPayload &info)
                     info.zigbee_scan_status_name.size() +
                     info.zigbee_scan_last_event.size() +
                     info.zigbee_scan_networks.size() * 14 +
+                    info.zigbee_active_endpoints.size() +
                     56);
     payload.push_back(kCommandInfo);
     payload.push_back(kResultOk);
@@ -206,6 +207,11 @@ std::vector<uint8_t> make_info_response_payload(const InfoPayload &info)
         payload.push_back(network.router_capacity ? 1 : 0);
         payload.push_back(network.end_device_capacity ? 1 : 0);
     }
+    const size_t active_endpoint_count = std::min<size_t>(info.zigbee_active_endpoints.size(), 255);
+    payload.push_back(static_cast<uint8_t>(active_endpoint_count));
+    payload.insert(payload.end(),
+                   info.zigbee_active_endpoints.begin(),
+                   info.zigbee_active_endpoints.begin() + active_endpoint_count);
     return payload;
 }
 
@@ -472,7 +478,7 @@ bool parse_info_response_payload(const std::vector<uint8_t> &payload, InfoPayloa
         }
 
         const size_t scan_count = payload[offset++];
-        if (payload.size() - offset != scan_count * 14) {
+        if (payload.size() - offset < scan_count * 14) {
             return false;
         }
         parsed.zigbee_scan_networks.clear();
@@ -491,6 +497,16 @@ bool parse_info_response_payload(const std::vector<uint8_t> &payload, InfoPayloa
             network.end_device_capacity = payload[offset++] != 0;
             parsed.zigbee_scan_networks.push_back(network);
         }
+    }
+
+    if (offset != payload.size()) {
+        const size_t active_endpoint_count = payload[offset++];
+        if (payload.size() - offset != active_endpoint_count) {
+            return false;
+        }
+        parsed.zigbee_active_endpoints.assign(payload.begin() + offset,
+                                              payload.begin() + offset + active_endpoint_count);
+        offset += active_endpoint_count;
     }
 
     if (offset != payload.size()) {

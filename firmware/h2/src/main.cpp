@@ -176,6 +176,8 @@ bool g_zigbee_pairing_active = false;
 uint16_t g_zigbee_pairing_window_s = 0;
 uint64_t g_zigbee_pairing_deadline_ms = 0;
 uint8_t g_zigbee_endpoint_id = 0;
+std::array<uint8_t, 255> g_zigbee_active_endpoint_ids = {};
+uint8_t g_zigbee_active_endpoint_count = 0;
 uint32_t g_zigbee_commands_received = 0;
 uint32_t g_zigbee_p4_state_reports_received = 0;
 uint32_t g_zigbee_p4_state_reports_applied = 0;
@@ -184,6 +186,7 @@ uint32_t g_zigbee_onoff_reports_sent = 0;
 uint32_t g_zigbee_onoff_reports_failed = 0;
 uint16_t g_zigbee_command_sequence = 40000;
 bool g_zigbee_applying_p4_state = false;
+uint8_t g_zigbee_applying_p4_state_endpoint = 0;
 bool g_zigbee_factory_new = false;
 bool g_zigbee_unpair_reset_scheduled = false;
 uint16_t g_zigbee_pan_id = 0;
@@ -420,17 +423,48 @@ std::vector<zigbee_mirror::Mapping> endpoint_config_snapshot()
     return {};
 }
 
-bool first_switch_mapping(const std::vector<zigbee_mirror::Mapping> &mappings, zigbee_mirror::Mapping *out)
+std::vector<zigbee_mirror::Mapping> switch_endpoint_mappings(const std::vector<zigbee_mirror::Mapping> &mappings)
 {
+    std::vector<zigbee_mirror::Mapping> switches;
+    switches.reserve(mappings.size());
     for (const zigbee_mirror::Mapping &mapping : mappings) {
         if (mapping.domain == zigbee_mirror::EntityDomain::Switch) {
-            if (out != nullptr) {
-                *out = mapping;
-            }
+            switches.push_back(mapping);
+        }
+    }
+    return switches;
+}
+
+bool zigbee_endpoint_is_active(uint8_t endpoint_id)
+{
+    const size_t count = std::min<size_t>(g_zigbee_active_endpoint_count, g_zigbee_active_endpoint_ids.size());
+    for (size_t i = 0; i < count; ++i) {
+        if (g_zigbee_active_endpoint_ids[i] == endpoint_id) {
             return true;
         }
     }
     return false;
+}
+
+std::vector<uint8_t> zigbee_active_endpoint_snapshot()
+{
+    const size_t count = std::min<size_t>(g_zigbee_active_endpoint_count, g_zigbee_active_endpoint_ids.size());
+    std::vector<uint8_t> endpoints;
+    endpoints.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        endpoints.push_back(g_zigbee_active_endpoint_ids[i]);
+    }
+    return endpoints;
+}
+
+void set_zigbee_active_endpoints(const std::vector<zigbee_mirror::Mapping> &mappings)
+{
+    const size_t count = std::min<size_t>(mappings.size(), g_zigbee_active_endpoint_ids.size());
+    for (size_t i = 0; i < count; ++i) {
+        g_zigbee_active_endpoint_ids[i] = mappings[i].endpoint_id;
+    }
+    g_zigbee_endpoint_id = count > 0 ? mappings[0].endpoint_id : 0;
+    g_zigbee_active_endpoint_count = static_cast<uint8_t>(count);
 }
 
 esp_err_t save_endpoint_config_payload_to_nvs(const std::vector<zigbee_mirror::Mapping> &mappings)
@@ -616,6 +650,7 @@ zigbee_mirror::ota_protocol::InfoPayload make_runtime_info_payload()
     info.zigbee_restart_required = g_zigbee_restart_required;
     info.zigbee_waiting_for_config = g_zigbee_waiting_for_config;
     info.zigbee_endpoint_id = g_zigbee_endpoint_id;
+    info.zigbee_active_endpoints = zigbee_active_endpoint_snapshot();
     info.zigbee_commands_received = g_zigbee_commands_received;
     info.zigbee_pairing_requested = g_zigbee_pairing_requested;
     info.zigbee_pairing_active = g_zigbee_pairing_active;
@@ -1145,7 +1180,7 @@ void h2_debug_heartbeat_task(void *arg)
 
         const zigbee_mirror::ota_protocol::InfoPayload info = make_runtime_info_payload();
         ESP_LOGI(kTag,
-                 "debug heartbeat: usb=%s uptime=%lums fw=%s version=%s build=%s uart%d tx=GPIO%d rx=GPIO%d baud=%d ota_active=%s ota=%lu/%lu endpoints=%u endpoint_rev=%lu endpoint_errors=%lu zigbee_role=%s zigbee_started=%s zigbee_joined=%s zigbee_routing=%s p4_reports=%lu/%lu/%lu zigbee_reports=%lu/%lu",
+                 "debug heartbeat: usb=%s uptime=%lums fw=%s version=%s build=%s uart%d tx=GPIO%d rx=GPIO%d baud=%d ota_active=%s ota=%lu/%lu endpoints=%u endpoint_rev=%lu endpoint_errors=%lu zigbee_role=%s zigbee_started=%s zigbee_joined=%s zigbee_routing=%s zigbee_active_endpoints=%u p4_reports=%lu/%lu/%lu zigbee_reports=%lu/%lu",
                  usb_serial_jtag_is_connected() ? "connected" : "disconnected",
                  static_cast<unsigned long>(info.uptime_ms),
                  info.firmware_name.c_str(),
@@ -1165,6 +1200,7 @@ void h2_debug_heartbeat_task(void *arg)
                  info.zigbee_started ? "true" : "false",
                  info.zigbee_joined ? "true" : "false",
                  info.zigbee_routing_enabled ? "true" : "false",
+                 static_cast<unsigned>(info.zigbee_active_endpoints.size()),
                  static_cast<unsigned long>(g_zigbee_p4_state_reports_received),
                  static_cast<unsigned long>(g_zigbee_p4_state_reports_applied),
                  static_cast<unsigned long>(g_zigbee_p4_state_reports_failed),
@@ -2160,6 +2196,23 @@ esp_err_t add_basic_manufacturer_info(esp_zb_ep_list_t *ep_list, uint8_t endpoin
     return err;
 }
 
+esp_err_t add_mains_power_outlet_endpoint(esp_zb_ep_list_t *ep_list,
+                                          esp_zb_mains_power_outlet_cfg_t *outlet_config,
+                                          uint8_t endpoint_id)
+{
+    esp_zb_cluster_list_t *cluster_list = esp_zb_mains_power_outlet_clusters_create(outlet_config);
+    if (cluster_list == nullptr) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    esp_zb_endpoint_config_t endpoint_config = {};
+    endpoint_config.endpoint = endpoint_id;
+    endpoint_config.app_profile_id = ESP_ZB_AF_HA_PROFILE_ID;
+    endpoint_config.app_device_id = ESP_ZB_HA_MAINS_POWER_OUTLET_DEVICE_ID;
+    endpoint_config.app_device_version = 0;
+    return esp_zb_ep_list_add_ep(ep_list, cluster_list, endpoint_config);
+}
+
 esp_zb_zcl_attr_location_info_t zigbee_onoff_attr_location(uint8_t endpoint_id)
 {
     esp_zb_zcl_attr_location_info_t attr_info = {};
@@ -2304,14 +2357,15 @@ esp_err_t report_zigbee_onoff_state(uint8_t endpoint_id, bool on)
 
 esp_err_t apply_zigbee_onoff_state_from_p4(uint8_t endpoint_id, bool on)
 {
-    if (!g_zigbee_started || endpoint_id != g_zigbee_endpoint_id) {
+    if (!g_zigbee_started || !zigbee_endpoint_is_active(endpoint_id)) {
         ESP_LOGW(kTag,
-                 "P4 OnOff state cannot be applied: endpoint=%u state=%s started=%s joined=%s active_endpoint=%u",
+                 "P4 OnOff state cannot be applied: endpoint=%u state=%s started=%s joined=%s active_endpoint=%u active_endpoint_count=%u",
                  static_cast<unsigned>(endpoint_id),
                  on ? "on" : "off",
                  g_zigbee_started ? "true" : "false",
                  g_zigbee_joined ? "true" : "false",
-                 static_cast<unsigned>(g_zigbee_endpoint_id));
+                 static_cast<unsigned>(g_zigbee_endpoint_id),
+                 static_cast<unsigned>(g_zigbee_active_endpoint_count));
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -2329,6 +2383,7 @@ esp_err_t apply_zigbee_onoff_state_from_p4(uint8_t endpoint_id, bool on)
              on ? "on" : "off",
              g_zigbee_joined ? "true" : "false");
     g_zigbee_applying_p4_state = true;
+    g_zigbee_applying_p4_state_endpoint = endpoint_id;
     bool value = on;
     const esp_zb_zcl_status_t status =
         esp_zb_zcl_set_attribute_val(endpoint_id,
@@ -2338,6 +2393,7 @@ esp_err_t apply_zigbee_onoff_state_from_p4(uint8_t endpoint_id, bool on)
                                      &value,
                                      false);
     g_zigbee_applying_p4_state = false;
+    g_zigbee_applying_p4_state_endpoint = 0;
 
     esp_err_t err = ESP_OK;
     if (status != ESP_ZB_ZCL_STATUS_SUCCESS) {
@@ -2376,7 +2432,7 @@ esp_err_t zigbee_attribute_handler(const esp_zb_zcl_set_attr_value_message_t *me
              static_cast<unsigned>(message->attribute.id),
              static_cast<unsigned>(message->attribute.data.size));
 
-    if (message->info.dst_endpoint != g_zigbee_endpoint_id ||
+    if (!zigbee_endpoint_is_active(static_cast<uint8_t>(message->info.dst_endpoint)) ||
         message->info.cluster != ESP_ZB_ZCL_CLUSTER_ID_ON_OFF ||
         message->attribute.id != ESP_ZB_ZCL_ATTR_ON_OFF_ON_OFF_ID ||
         message->attribute.data.type != ESP_ZB_ZCL_ATTR_TYPE_BOOL) {
@@ -2387,7 +2443,8 @@ esp_err_t zigbee_attribute_handler(const esp_zb_zcl_set_attr_value_message_t *me
     if (message->attribute.data.value != nullptr) {
         on = *static_cast<bool *>(message->attribute.data.value);
     }
-    if (g_zigbee_applying_p4_state) {
+    if (g_zigbee_applying_p4_state &&
+        g_zigbee_applying_p4_state_endpoint == static_cast<uint8_t>(message->info.dst_endpoint)) {
         ESP_LOGI(kTag,
                  "Zigbee OnOff local state updated from P4: endpoint=%u state=%s",
                  static_cast<unsigned>(message->info.dst_endpoint),
@@ -2440,18 +2497,22 @@ esp_err_t zigbee_action_handler(esp_zb_core_action_callback_id_t callback_id, co
     }
 }
 
-bool wait_for_switch_mapping(zigbee_mirror::Mapping *mapping)
+bool wait_for_switch_mappings(std::vector<zigbee_mirror::Mapping> *mappings)
 {
     bool logged_waiting = false;
     while (true) {
         std::vector<zigbee_mirror::Mapping> snapshot = endpoint_config_snapshot();
-        if (first_switch_mapping(snapshot, mapping)) {
+        std::vector<zigbee_mirror::Mapping> switches = switch_endpoint_mappings(snapshot);
+        if (!switches.empty()) {
+            if (mappings != nullptr) {
+                *mappings = std::move(switches);
+            }
             return true;
         }
 
         g_zigbee_waiting_for_config = true;
         if (!logged_waiting) {
-            ESP_LOGI(kTag, "Zigbee stack waiting for first switch mapping from P4");
+            ESP_LOGI(kTag, "Zigbee stack waiting for switch mappings from P4");
             logged_waiting = true;
         }
         vTaskDelay(pdMS_TO_TICKS(ZM_H2_ZIGBEE_ENDPOINT_WAIT_MS));
@@ -2462,9 +2523,9 @@ void zigbee_task(void *arg)
 {
     (void)arg;
 
-    zigbee_mirror::Mapping mapping;
-    if (!wait_for_switch_mapping(&mapping)) {
-        ESP_LOGE(kTag, "Zigbee stack failed to find a switch mapping");
+    std::vector<zigbee_mirror::Mapping> switch_mappings;
+    if (!wait_for_switch_mappings(&switch_mappings)) {
+        ESP_LOGE(kTag, "Zigbee stack failed to find switch mappings");
         g_zigbee_task_started = false;
         vTaskDelete(nullptr);
         return;
@@ -2472,17 +2533,16 @@ void zigbee_task(void *arg)
     g_zigbee_waiting_for_config = false;
 
     ESP_LOGI(kTag,
-             "starting Zigbee router mains outlet endpoint: endpoint=%u name=%s entity=%s max_children=%u",
-             static_cast<unsigned>(mapping.endpoint_id),
-             mapping.name.c_str(),
-             mapping.entity_id.c_str(),
+             "starting Zigbee router mains outlet endpoints: count=%u first_endpoint=%u max_children=%u",
+             static_cast<unsigned>(switch_mappings.size()),
+             static_cast<unsigned>(switch_mappings[0].endpoint_id),
              static_cast<unsigned>(kZigbeeRouterMaxChildren));
 
     esp_zb_cfg_t network_config = zigbee_router_config();
     esp_zb_init(&network_config);
 
     esp_zb_mains_power_outlet_cfg_t outlet_config = ESP_ZB_DEFAULT_MAINS_POWER_OUTLET_CONFIG();
-    esp_zb_ep_list_t *endpoint_list = esp_zb_mains_power_outlet_ep_create(mapping.endpoint_id, &outlet_config);
+    esp_zb_ep_list_t *endpoint_list = esp_zb_ep_list_create();
     if (endpoint_list == nullptr) {
         ESP_LOGE(kTag, "failed to create Zigbee mains outlet endpoint list");
         g_zigbee_task_started = false;
@@ -2490,21 +2550,52 @@ void zigbee_task(void *arg)
         return;
     }
 
-    const esp_err_t manufacturer_err = add_basic_manufacturer_info(endpoint_list, mapping.endpoint_id);
-    if (manufacturer_err != ESP_OK) {
-        ESP_LOGW(kTag, "failed to set Zigbee manufacturer info: %s", esp_err_to_name(manufacturer_err));
+    for (const zigbee_mirror::Mapping &mapping : switch_mappings) {
+        const esp_err_t endpoint_err =
+            add_mains_power_outlet_endpoint(endpoint_list, &outlet_config, mapping.endpoint_id);
+        if (endpoint_err != ESP_OK) {
+            ESP_LOGE(kTag,
+                     "failed to create Zigbee mains outlet endpoint: endpoint=%u err=%s",
+                     static_cast<unsigned>(mapping.endpoint_id),
+                     esp_err_to_name(endpoint_err));
+            g_zigbee_task_started = false;
+            vTaskDelete(nullptr);
+            return;
+        }
+
+        const esp_err_t manufacturer_err = add_basic_manufacturer_info(endpoint_list, mapping.endpoint_id);
+        if (manufacturer_err != ESP_OK) {
+            ESP_LOGW(kTag,
+                     "failed to set Zigbee manufacturer info: endpoint=%u err=%s",
+                     static_cast<unsigned>(mapping.endpoint_id),
+                     esp_err_to_name(manufacturer_err));
+        }
+
+        ESP_LOGI(kTag,
+                 "Zigbee mains outlet endpoint prepared: endpoint=%u name=%s entity=%s",
+                 static_cast<unsigned>(mapping.endpoint_id),
+                 mapping.name.c_str(),
+                 mapping.entity_id.c_str());
     }
 
-    esp_zb_device_register(endpoint_list);
+    const esp_err_t register_err = esp_zb_device_register(endpoint_list);
+    if (register_err != ESP_OK) {
+        ESP_LOGE(kTag, "failed to register Zigbee endpoints: %s", esp_err_to_name(register_err));
+        g_zigbee_task_started = false;
+        vTaskDelete(nullptr);
+        return;
+    }
     esp_zb_core_action_handler_register(zigbee_action_handler);
     esp_zb_set_primary_network_channel_set(ESP_ZB_TRANSCEIVER_ALL_CHANNELS_MASK);
     esp_zb_bdb_set_scan_duration(kZigbeeBdbScanDuration);
 
-    g_zigbee_endpoint_id = mapping.endpoint_id;
+    set_zigbee_active_endpoints(switch_mappings);
     ESP_ERROR_CHECK(esp_zb_start(false));
     g_zigbee_started = true;
     ESP_LOGI(kTag,
-             "Zigbee router stack started: channel_mask=0x%08lx bdb_scan_duration=%u",
+             "Zigbee router stack started: endpoints=%u primary_endpoint=%u channel_mask=0x%08lx bdb_scan_duration=%u",
+             static_cast<unsigned>(g_zigbee_active_endpoint_count),
+             static_cast<unsigned>(g_zigbee_endpoint_id),
              static_cast<unsigned long>(ESP_ZB_TRANSCEIVER_ALL_CHANNELS_MASK),
              static_cast<unsigned>(kZigbeeBdbScanDuration));
     esp_zb_stack_main_loop();

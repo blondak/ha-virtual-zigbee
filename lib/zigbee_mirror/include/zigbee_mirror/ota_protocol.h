@@ -82,6 +82,7 @@ struct InfoPayload {
     bool zigbee_restart_required = false;
     bool zigbee_waiting_for_config = false;
     uint8_t zigbee_endpoint_id = 0;
+    std::vector<uint8_t> zigbee_active_endpoints;
     uint32_t zigbee_commands_received = 0;
     bool zigbee_pairing_requested = false;
     bool zigbee_pairing_active = false;

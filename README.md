@@ -26,8 +26,8 @@ This repository currently contains the working implementation layer:
 - H2 OTA partition layout includes ESP Zigbee NVRAM partitions (`zb_storage`,
   `zb_fct`).
 - H2 ESP Zigbee runtime configured as a Zigbee router.
-- First H2 Zigbee endpoint implementation for the first mapped `switch` entity
-  as a Zigbee Mains Power Outlet / On/Off endpoint.
+- H2 registers every mapped `switch` entity as a Zigbee Mains Power Outlet /
+  On/Off endpoint.
 - Explicit Zigbee pairing control from the P4 UI with a bounded 180 second
   window; H2 does not automatically join an open network at an arbitrary time.
 - P4 Home Assistant WebSocket state monitor with initial/fallback REST polling
@@ -35,9 +35,8 @@ This repository currently contains the working implementation layer:
 - H2-to-P4 Zigbee On/Off command forwarding to Home Assistant `switch`/`light`
   service calls.
 
-Multi-endpoint H2 runtime registration, native `light`, `sensor` and
-`binary_sensor` Zigbee endpoints, and richer endpoint coverage are the next
-implementation stages.
+Native `light`, `sensor` and `binary_sensor` Zigbee endpoints, and richer
+endpoint coverage are the next implementation stages.
 
 ## Layout
 

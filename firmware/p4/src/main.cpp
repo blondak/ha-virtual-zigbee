@@ -5848,6 +5848,31 @@ std::string zigbee_scan_to_json(const zigbee_mirror::ota_protocol::InfoPayload &
     return body;
 }
 
+size_t zigbee_active_endpoint_count(const zigbee_mirror::ota_protocol::InfoPayload &info)
+{
+    if (!info.zigbee_active_endpoints.empty()) {
+        return info.zigbee_active_endpoints.size();
+    }
+    return info.zigbee_endpoint_id == 0 ? 0 : 1;
+}
+
+std::string zigbee_active_endpoints_to_json(const zigbee_mirror::ota_protocol::InfoPayload &info)
+{
+    std::string body = "[";
+    if (!info.zigbee_active_endpoints.empty()) {
+        for (size_t i = 0; i < info.zigbee_active_endpoints.size(); ++i) {
+            if (i != 0) {
+                body += ",";
+            }
+            body += std::to_string(static_cast<unsigned>(info.zigbee_active_endpoints[i]));
+        }
+    } else if (info.zigbee_endpoint_id != 0) {
+        body += std::to_string(static_cast<unsigned>(info.zigbee_endpoint_id));
+    }
+    body += "]";
+    return body;
+}
+
 std::string h2_status_online_json(const std::string &transport,
                                   const zigbee_mirror::ota_protocol::InfoPayload &info,
                                   const H2UartQueryDiagnostics &query)
@@ -5877,6 +5902,8 @@ std::string h2_status_online_json(const std::string &transport,
                        "\"restartRequired\":" + (info.zigbee_restart_required ? "true" : "false") + ","
                        "\"waitingForConfig\":" + (info.zigbee_waiting_for_config ? "true" : "false") + ","
                        "\"activeEndpoint\":" + std::to_string(static_cast<unsigned>(info.zigbee_endpoint_id)) + ","
+                       "\"activeEndpointCount\":" + std::to_string(zigbee_active_endpoint_count(info)) + ","
+                       "\"activeEndpoints\":" + zigbee_active_endpoints_to_json(info) + ","
                        "\"commandsReceived\":" + std::to_string(info.zigbee_commands_received) + ","
                        "\"pairingRequested\":" + (info.zigbee_pairing_requested ? "true" : "false") + ","
                        "\"pairingActive\":" + (info.zigbee_pairing_active ? "true" : "false") + ","

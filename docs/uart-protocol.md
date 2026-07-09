@@ -120,7 +120,7 @@ zigbee_started: u8
 zigbee_joined: u8
 zigbee_restart_required: u8
 zigbee_waiting_for_config: u8
-zigbee_endpoint_id: u8
+zigbee_endpoint_id: u8    first active endpoint, kept for compatibility
 zigbee_commands_received: u32
 zigbee_pairing_requested: u8
 zigbee_pairing_active: u8
@@ -157,10 +157,14 @@ zigbee_scan_networks: repeated {
   router_capacity: u8
   end_device_capacity: u8
 }
+zigbee_active_endpoint_count: u8
+zigbee_active_endpoints: repeated {
+  endpoint_id: u8
+}
 ```
 
 Older H2 images may omit the runtime extension; the P4 parser accepts both
-formats. Newer diagnostic suffixes are appended after the pairing fields.
+formats. Newer diagnostic suffixes are appended after the scan result block.
 
 ## Control commands
 

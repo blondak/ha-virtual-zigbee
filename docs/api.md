@@ -316,7 +316,10 @@ back to its endpoint and calls the corresponding Home Assistant service.
 `GET /api/h2/status` reports the H2 runtime agent state. When reachable, the
 response includes `endpointConfig.count` and `endpointConfig.revision`, showing
 how many endpoint mappings the H2 has accepted over UART. It also includes a
-`zigbee` block with the H2 Zigbee role and runtime state:
+`zigbee` block with the H2 Zigbee role and runtime state. `activeEndpoint` is
+the first registered endpoint for compatibility; `activeEndpointCount` and
+`activeEndpoints` report the full set of Zigbee endpoints registered in the
+running H2 stack:
 
 ```json
 {
@@ -328,6 +331,8 @@ how many endpoint mappings the H2 has accepted over UART. It also includes a
     "restartRequired": false,
     "waitingForConfig": false,
     "activeEndpoint": 1,
+    "activeEndpointCount": 2,
+    "activeEndpoints": [1, 2],
     "commandsReceived": 0,
     "pairingRequested": false,
     "pairingActive": false,
@@ -360,8 +365,10 @@ how many endpoint mappings the H2 has accepted over UART. It also includes a
 ```
 
 The H2 firmware currently starts the ESP Zigbee stack as a router. It waits for
-the first `switch` mapping before registering the first Zigbee Mains Power
-Outlet / On/Off endpoint. It does not start network steering automatically;
+at least one `switch` mapping, then registers every mapped `switch.*` entity as
+a Zigbee Mains Power Outlet / On/Off endpoint. Other accepted mapping domains
+remain pending until their native Zigbee endpoint implementations are added.
+It does not start network steering automatically;
 `POST /api/zigbee?action=pair` sends an explicit 180 second pairing request to
 H2. H2 cancels network steering when the window expires. The Zigbee coordinator
 still needs permit-join enabled separately in Home Assistant/ZHA/Zigbee2MQTT.
