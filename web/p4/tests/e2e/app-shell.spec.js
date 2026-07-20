@@ -149,7 +149,8 @@ test('locale follows the browser and can be changed persistently', async ({ page
   await expect(page.locator('html')).toHaveAttribute('lang', 'cs')
   await expect(page.locator('.navigation-menu [aria-current="page"]')).toContainText('Přehled')
 
-  await page.getByRole('button', { name: 'Uživatelské menu' }).click()
+  await page.getByRole('button', { name: 'Uživatelské předvolby' }).click()
+  await page.getByLabel('Jazyk').locator('..').click()
   await page.getByRole('option', { name: 'Angličtina' }).click()
 
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')
@@ -158,6 +159,71 @@ test('locale follows the browser and can be changed persistently', async ({ page
   await page.reload()
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')
   await expect(page.locator('.navigation-menu [aria-current="page"]')).toContainText('Dashboard')
+})
+
+test('preferences are centralized and persist after reload', async ({ page }) => {
+  await page.goto('/#overview')
+
+  await page.getByRole('button', { name: 'User preferences' }).click()
+  await expect(page.getByLabel('Automatic refresh')).toHaveValue('Every 10 seconds')
+
+  await page.getByLabel('Theme').locator('..').click()
+  await page.getByRole('option', { name: 'Dark' }).click()
+  await page.getByLabel('UI level').locator('..').click()
+  await page.getByRole('option', { name: 'Debug' }).click()
+  await page.getByLabel('Automatic refresh').locator('..').click()
+  await page.getByRole('option', { name: 'Every 30 seconds' }).click()
+
+  await expect(page.locator('html')).toHaveClass(/v-theme--dark/)
+  await expect.poll(() => page.evaluate(() => ({
+    theme: window.localStorage.getItem('zigbee-mirror-theme'),
+    uiMode: window.localStorage.getItem('zigbee-mirror-ui-mode'),
+    refresh: window.localStorage.getItem('zigbee-mirror-refresh-interval'),
+  }))).toEqual({ theme: 'dark', uiMode: 'debug', refresh: '30000' })
+
+  await page.reload()
+  await expect(page.locator('html')).toHaveClass(/v-theme--dark/)
+  await expect(page.locator('.navigation-menu').getByText('Diagnostics', { exact: true })).toHaveCount(1)
+})
+
+test('automatic refresh pauses while the tab is hidden', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('zigbee-mirror-refresh-interval', '5000')
+  })
+
+  let healthRequests = 0
+  let configRequests = 0
+  await page.route('**/api/health', async (route) => {
+    healthRequests += 1
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(apiPayloads['/api/health']),
+    })
+  })
+  await page.route('**/api/config', async (route) => {
+    configRequests += 1
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(apiPayloads['/api/config']),
+    })
+  })
+
+  await page.goto('/#overview')
+  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
+  const visibleRequestCount = healthRequests
+  const initialConfigRequestCount = configRequests
+  await expect.poll(() => healthRequests, { timeout: 7000 }).toBeGreaterThan(visibleRequestCount)
+  expect(configRequests).toBe(initialConfigRequestCount)
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  const hiddenRequestCount = healthRequests
+  await page.waitForTimeout(5500)
+  expect(healthRequests).toBe(hiddenRequestCount)
 })
 
 test('authentication screen uses the detected locale', async ({ page }) => {

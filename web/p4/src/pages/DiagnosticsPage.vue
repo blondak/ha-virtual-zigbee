@@ -69,17 +69,9 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
-  p4LogsReloadIntervalMs: {
-    type: Number,
-    default: 0,
-  },
-  p4LogsReloadIntervalOptions: {
-    type: Array,
-    default: () => [],
-  },
 })
 
-defineEmits(['refresh', 'refreshLogs', 'setLogsReloadInterval'])
+defineEmits(['refresh', 'refreshLogs'])
 
 const p4ConsoleMaximized = ref(false)
 
@@ -267,17 +259,6 @@ onBeforeUnmount(() => {
         <v-card-subtitle>{{ p4LogsSubtitle }}</v-card-subtitle>
         <template #append>
           <div class="button-row">
-          <v-select
-            label="Auto reload"
-            :model-value="p4LogsReloadIntervalMs"
-            :items="p4LogsReloadIntervalOptions"
-            item-title="label"
-            item-value="value"
-            density="compact"
-            hide-details
-            class="compact-v-select"
-            @update:model-value="$emit('setLogsReloadInterval', $event)"
-          />
           <v-btn
             variant="outlined"
             icon

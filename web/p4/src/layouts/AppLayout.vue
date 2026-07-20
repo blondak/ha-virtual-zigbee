@@ -14,21 +14,13 @@ const props = defineProps({
     type: String,
     required: true,
   },
-  loading: {
-    type: Boolean,
-    default: false,
-  },
-  uiMode: {
-    type: String,
-    default: 'standard',
-  },
   showLogout: {
     type: Boolean,
     default: false,
   },
 })
 
-const emit = defineEmits(['navigate', 'refresh', 'changeUiMode', 'logout'])
+const emit = defineEmits(['navigate', 'logout'])
 const { t } = useI18n({ useScope: 'global' })
 
 const sidebarCollapsed = ref(false)
@@ -48,13 +40,9 @@ function navigate(id) {
       :title="activeTitle"
       :subtitle="t('app.subtitle')"
       :sidebar-collapsed="sidebarCollapsed"
-      :loading="loading"
-      :ui-mode="uiMode"
       :show-logout="showLogout"
-      @refresh="$emit('refresh')"
       @toggle-sidebar="sidebarCollapsed = !sidebarCollapsed"
       @open-mobile-menu="mobileMenuOpen = true"
-      @change-ui-mode="$emit('changeUiMode', $event)"
       @logout="$emit('logout')"
     />
 

@@ -1014,10 +1014,6 @@ dl {
   max-height: none;
 }
 
-.compact-v-select {
-  min-width: 128px;
-}
-
 .mobile-only {
   display: none;
 }

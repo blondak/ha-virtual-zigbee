@@ -1,8 +1,8 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppLayout from './layouts/AppLayout.vue'
-import { useTheme } from './composables/useTheme'
+import { uiModeRank, usePreferences } from './composables/usePreferences'
 import { findNavigationItem, flattenNavigationItems, navigationItems } from './navigation'
 import DeviceStatePage from './pages/DeviceStatePage.vue'
 import DiagnosticsPage from './pages/DiagnosticsPage.vue'
@@ -14,25 +14,14 @@ import NetworkPage from './pages/NetworkPage.vue'
 import OverviewPage from './pages/OverviewPage.vue'
 import SetupPage from './pages/SetupPage.vue'
 
-const { theme } = useTheme()
+const {
+  theme,
+  uiMode,
+  refreshIntervalMs,
+} = usePreferences()
 const { t } = useI18n({ useScope: 'global' })
 
-const versionCheckIntervalMs = 15000
-const deviceStatesRefreshIntervalMs = 5000
-const p4LogsReloadIntervalOptions = [
-  { label: 'Off', value: 0 },
-  { label: '5s', value: 5000 },
-  { label: '15s', value: 15000 },
-  { label: '30s', value: 30000 },
-  { label: '60s', value: 60000 },
-]
-const uiModeStorageKey = 'zigbee-mirror-ui-mode'
 const haEntityDomains = ['switch', 'light', 'sensor', 'binary_sensor']
-const uiModeRank = {
-  standard: 0,
-  advanced: 1,
-  debug: 2,
-}
 
 const health = ref(null)
 const config = ref(null)
@@ -110,7 +99,6 @@ const usbDevicesLoading = ref(false)
 const p4LogsError = ref('')
 const p4LogsLoading = ref(false)
 const p4LogsStreaming = ref(false)
-const p4LogsReloadIntervalMs = ref(0)
 const networkConfigError = ref('')
 const networkConfigLoading = ref(false)
 const networkConfigSaving = ref(false)
@@ -127,15 +115,17 @@ const authPasswordConfirm = ref('')
 const authError = ref('')
 const csrfToken = ref('')
 const activePage = ref('overview')
-const uiMode = ref(readStoredUiMode())
 const initialFirmwareVersion = ref('')
 const detectedFirmwareVersion = ref('')
-let versionCheckTimer = 0
 let zigbeePairingStatusTimer = 0
 let h2ZigbeeScanStatusTimer = 0
-let deviceStatesTimer = 0
-let p4LogsReloadTimer = 0
+let automaticRefreshTimer = 0
+let automaticRefreshInFlight = false
 let p4LogsEventSource = null
+let h2StatusRequestInFlight = false
+let usbDevicesRequestInFlight = false
+let p4LogsRequestInFlight = false
+let deviceStatesRequestInFlight = false
 
 const visibleNavigationItems = computed(() => filterNavigationItems(navigationItems, uiMode.value))
 const currentPage = computed(() => findNavigationItem(activePage.value, visibleNavigationItems.value))
@@ -145,23 +135,6 @@ const authPasswordMinLength = computed(() => Number(authStatus.value?.passwordMi
 const firmwareUpdateAvailable = computed(
   () => Boolean(initialFirmwareVersion.value && detectedFirmwareVersion.value && initialFirmwareVersion.value !== detectedFirmwareVersion.value),
 )
-
-function readStoredUiMode() {
-  try {
-    const stored = window.localStorage.getItem(uiModeStorageKey)
-    return stored && Object.prototype.hasOwnProperty.call(uiModeRank, stored) ? stored : 'standard'
-  } catch {
-    return 'standard'
-  }
-}
-
-function persistUiMode(mode) {
-  try {
-    window.localStorage.setItem(uiModeStorageKey, mode)
-  } catch {
-    // Local storage is optional on embedded browsers.
-  }
-}
 
 function modeAllows(currentMode, requiredMode = 'standard') {
   return uiModeRank[currentMode] >= uiModeRank[requiredMode]
@@ -184,9 +157,8 @@ function applyAuthStatus(payload) {
 function clearAuthenticatedRuntime(message = '') {
   stopZigbeePairingStatusPolling()
   stopH2ZigbeeScanStatusPolling()
-  stopDeviceStatesPolling()
+  stopAutomaticRefresh()
   stopP4LogsStream()
-  stopP4LogsReloadTimer()
   csrfToken.value = ''
   authStatus.value = {
     ...(authStatus.value ?? {}),
@@ -394,9 +366,16 @@ async function load() {
   }
 }
 
-async function fetchH2Status() {
+async function fetchH2Status({ silent = false } = {}) {
+  if (h2StatusRequestInFlight) {
+    return
+  }
+
+  h2StatusRequestInFlight = true
   h2StatusError.value = ''
-  h2StatusLoading.value = true
+  if (!silent) {
+    h2StatusLoading.value = true
+  }
 
   try {
     const response = await apiFetch('/api/h2/status', { cache: 'no-store' })
@@ -404,7 +383,10 @@ async function fetchH2Status() {
   } catch (err) {
     h2StatusError.value = err instanceof Error ? err.message : String(err)
   } finally {
-    h2StatusLoading.value = false
+    h2StatusRequestInFlight = false
+    if (!silent) {
+      h2StatusLoading.value = false
+    }
   }
 }
 
@@ -619,9 +601,16 @@ async function reconnectZigbeeNetwork() {
   await runZigbeeNetworkAction('rejoin', 'Zigbee reconnect')
 }
 
-async function fetchUsbDevices() {
+async function fetchUsbDevices({ silent = false } = {}) {
+  if (usbDevicesRequestInFlight) {
+    return
+  }
+
+  usbDevicesRequestInFlight = true
   usbDevicesError.value = ''
-  usbDevicesLoading.value = true
+  if (!silent) {
+    usbDevicesLoading.value = true
+  }
 
   try {
     const response = await apiFetch('/api/p4/usb/devices', { cache: 'no-store' })
@@ -629,17 +618,23 @@ async function fetchUsbDevices() {
   } catch (err) {
     usbDevicesError.value = err instanceof Error ? err.message : String(err)
   } finally {
-    usbDevicesLoading.value = false
+    usbDevicesRequestInFlight = false
+    if (!silent) {
+      usbDevicesLoading.value = false
+    }
   }
 }
 
-async function fetchP4Logs() {
-  if (p4LogsLoading.value) {
+async function fetchP4Logs({ silent = false } = {}) {
+  if (p4LogsRequestInFlight) {
     return
   }
 
+  p4LogsRequestInFlight = true
   p4LogsError.value = ''
-  p4LogsLoading.value = true
+  if (!silent) {
+    p4LogsLoading.value = true
+  }
 
   try {
     const response = await apiFetch('/api/p4/logs?limit=160', { cache: 'no-store' })
@@ -647,7 +642,10 @@ async function fetchP4Logs() {
   } catch (err) {
     p4LogsError.value = err instanceof Error ? err.message : String(err)
   } finally {
-    p4LogsLoading.value = false
+    p4LogsRequestInFlight = false
+    if (!silent) {
+      p4LogsLoading.value = false
+    }
   }
 }
 
@@ -700,33 +698,6 @@ function handleP4LogHello(event) {
 
 function handleP4LogOverflow() {
   fetchP4Logs()
-}
-
-function stopP4LogsReloadTimer() {
-  if (p4LogsReloadTimer) {
-    window.clearInterval(p4LogsReloadTimer)
-    p4LogsReloadTimer = 0
-  }
-}
-
-function startP4LogsReloadTimer() {
-  stopP4LogsReloadTimer()
-  if (activePage.value !== 'diagnostics' || p4LogsReloadIntervalMs.value <= 0) {
-    return
-  }
-
-  p4LogsReloadTimer = window.setInterval(() => {
-    if (activePage.value !== 'diagnostics' || p4LogsLoading.value) {
-      return
-    }
-    fetchP4Logs()
-  }, p4LogsReloadIntervalMs.value)
-}
-
-function setP4LogsReloadInterval(value) {
-  const parsed = Number(value)
-  p4LogsReloadIntervalMs.value = Number.isFinite(parsed) && parsed > 0 ? parsed : 0
-  startP4LogsReloadTimer()
 }
 
 function applyNetworkPayload(payload) {
@@ -790,7 +761,7 @@ async function refreshNetwork() {
 }
 
 async function checkFirmwareVersion() {
-  if (!authAuthenticated.value || firmwareUpdateAvailable.value) {
+  if (!authAuthenticated.value) {
     return
   }
 
@@ -1144,13 +1115,16 @@ async function fetchAllHaEntities() {
   }
 }
 
-async function fetchDeviceStates() {
-  if (deviceStatesLoading.value) {
+async function fetchDeviceStates({ silent = false } = {}) {
+  if (deviceStatesRequestInFlight) {
     return
   }
 
+  deviceStatesRequestInFlight = true
   deviceStatesError.value = ''
-  deviceStatesLoading.value = true
+  if (!silent) {
+    deviceStatesLoading.value = true
+  }
 
   try {
     const response = await apiFetch('/api/devices', { cache: 'no-store' })
@@ -1158,7 +1132,10 @@ async function fetchDeviceStates() {
   } catch (err) {
     deviceStatesError.value = err instanceof Error ? err.message : String(err)
   } finally {
-    deviceStatesLoading.value = false
+    deviceStatesRequestInFlight = false
+    if (!silent) {
+      deviceStatesLoading.value = false
+    }
   }
 }
 
@@ -1407,24 +1384,65 @@ async function restartH2() {
   }
 }
 
-function stopDeviceStatesPolling() {
-  if (deviceStatesTimer) {
-    window.clearInterval(deviceStatesTimer)
-    deviceStatesTimer = 0
+async function refreshOtaStatus() {
+  try {
+    const response = await apiFetch('/api/ota/status', { cache: 'no-store' })
+    ota.value = await readJson(response, 'OTA status')
+  } catch {
+    // Background refresh keeps the last known status until the next successful request.
   }
 }
 
-function startDeviceStatesPolling() {
-  if (deviceStatesTimer) {
+async function refreshRuntimeState() {
+  if (
+    automaticRefreshInFlight
+    || !authAuthenticated.value
+    || document.hidden
+    || refreshIntervalMs.value <= 0
+  ) {
     return
   }
 
-  deviceStatesTimer = window.setInterval(() => {
-    if (activePage.value !== 'devices' || deviceStatesLoading.value) {
-      return
+  automaticRefreshInFlight = true
+  try {
+    const requests = [
+      checkFirmwareVersion(),
+      fetchH2Status({ silent: true }),
+    ]
+
+    if (activePage.value === 'overview' || activePage.value === 'firmware' || activePage.value === 'diagnostics') {
+      requests.push(refreshOtaStatus())
     }
-    fetchDeviceStates()
-  }, deviceStatesRefreshIntervalMs)
+    if (activePage.value === 'devices') {
+      requests.push(fetchDeviceStates({ silent: true }))
+    }
+    if (activePage.value === 'connections' || activePage.value === 'diagnostics') {
+      requests.push(fetchUsbDevices({ silent: true }))
+    }
+    if (activePage.value === 'diagnostics' && !p4LogsStreaming.value) {
+      requests.push(fetchP4Logs({ silent: true }))
+    }
+
+    await Promise.allSettled(requests)
+  } finally {
+    automaticRefreshInFlight = false
+  }
+}
+
+function stopAutomaticRefresh() {
+  if (automaticRefreshTimer) {
+    window.clearInterval(automaticRefreshTimer)
+    automaticRefreshTimer = 0
+  }
+}
+
+function startAutomaticRefresh() {
+  stopAutomaticRefresh()
+  if (!authAuthenticated.value || document.hidden || refreshIntervalMs.value <= 0) {
+    return
+  }
+
+  automaticRefreshTimer = window.setInterval(refreshRuntimeState, refreshIntervalMs.value)
 }
 
 function stopP4LogsStream() {
@@ -1453,7 +1471,7 @@ function startP4LogsStream() {
   source.addEventListener('overflow', handleP4LogOverflow)
   source.addEventListener('close', () => {
     stopP4LogsStream()
-    if (activePage.value === 'diagnostics') {
+    if (activePage.value === 'diagnostics' && !document.hidden) {
       window.setTimeout(startP4LogsStream, 1000)
     }
   })
@@ -1473,30 +1491,18 @@ function setActivePage(id) {
 
   if (item.id === 'devices') {
     fetchDeviceStates()
-    startDeviceStatesPolling()
-  } else {
-    stopDeviceStatesPolling()
   }
 
   if (item.id === 'diagnostics') {
     fetchP4Logs().finally(() => {
       startP4LogsStream()
-      startP4LogsReloadTimer()
     })
   } else {
     stopP4LogsStream()
-    stopP4LogsReloadTimer()
   }
 }
 
-function setUiMode(mode) {
-  if (!Object.prototype.hasOwnProperty.call(uiModeRank, mode)) {
-    return
-  }
-
-  uiMode.value = mode
-  persistUiMode(mode)
-
+function keepActivePageVisible() {
   if (!flattenNavigationItems(visibleNavigationItems.value).some((item) => item.id === activePage.value)) {
     setActivePage('overview')
   }
@@ -1518,37 +1524,58 @@ function onVisibilityChange() {
   if (!authAuthenticated.value) {
     return
   }
-  if (!document.hidden) {
-    checkFirmwareVersion()
-    if (activePage.value === 'devices') {
-      fetchDeviceStates()
+
+  if (document.hidden) {
+    stopAutomaticRefresh()
+    stopZigbeePairingStatusPolling()
+    stopH2ZigbeeScanStatusPolling()
+    stopP4LogsStream()
+    return
+  }
+
+  startAutomaticRefresh()
+  const resumeOperationPolling = () => {
+    if (shouldPollZigbeePairingStatus()) {
+      startZigbeePairingStatusPolling()
     }
-    if (activePage.value === 'diagnostics') {
-      fetchP4Logs()
-      startP4LogsStream()
-      startP4LogsReloadTimer()
+    if (h2ZigbeeScanInProgress()) {
+      startH2ZigbeeScanStatusPolling()
     }
   }
+
+  if (refreshIntervalMs.value > 0) {
+    refreshRuntimeState().finally(resumeOperationPolling)
+  } else if (shouldPollZigbeePairingStatus() || h2ZigbeeScanInProgress()) {
+    fetchH2Status({ silent: true }).finally(resumeOperationPolling)
+  }
+
+  if (activePage.value === 'diagnostics') {
+    startP4LogsStream()
+  }
 }
+
+function onWindowFocus() {
+  if (!document.hidden && refreshIntervalMs.value > 0) {
+    refreshRuntimeState()
+  }
+}
+
+watch([authAuthenticated, refreshIntervalMs], startAutomaticRefresh)
+watch(uiMode, keepActivePageVisible)
 
 onMounted(() => {
   restorePageFromHash()
   initializeApp()
-  versionCheckTimer = window.setInterval(checkFirmwareVersion, versionCheckIntervalMs)
-  window.addEventListener('focus', checkFirmwareVersion)
+  window.addEventListener('focus', onWindowFocus)
   document.addEventListener('visibilitychange', onVisibilityChange)
 })
 
 onBeforeUnmount(() => {
-  if (versionCheckTimer) {
-    window.clearInterval(versionCheckTimer)
-  }
+  stopAutomaticRefresh()
   stopZigbeePairingStatusPolling()
   stopH2ZigbeeScanStatusPolling()
-  stopDeviceStatesPolling()
   stopP4LogsStream()
-  stopP4LogsReloadTimer()
-  window.removeEventListener('focus', checkFirmwareVersion)
+  window.removeEventListener('focus', onWindowFocus)
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>
@@ -1602,12 +1629,8 @@ onBeforeUnmount(() => {
     v-else
     :navigation-items="visibleNavigationItems"
     :active-id="currentPage.id"
-    :loading="loading"
-    :ui-mode="uiMode"
     show-logout
     @navigate="setActivePage"
-    @refresh="load"
-    @change-ui-mode="setUiMode"
     @logout="logout"
   >
     <FirmwareUpdateNotice
@@ -1785,11 +1808,8 @@ onBeforeUnmount(() => {
       :p4-logs-error="p4LogsError"
       :p4-logs-loading="p4LogsLoading"
       :p4-logs-streaming="p4LogsStreaming"
-      :p4-logs-reload-interval-ms="p4LogsReloadIntervalMs"
-      :p4-logs-reload-interval-options="p4LogsReloadIntervalOptions"
       @refresh="load"
       @refresh-logs="fetchP4Logs"
-      @set-logs-reload-interval="setP4LogsReloadInterval"
     />
   </AppLayout>
   </v-app>
