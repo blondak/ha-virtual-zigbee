@@ -48,6 +48,7 @@ const apiPayloads = {
     transport: 'usb_serial_jtag',
     activeTransport: 'usb_serial_jtag',
     requiresRestart: false,
+    firmwareFlashSupported: true,
   },
   '/api/h2/status': {
     reachable: true,
@@ -558,12 +559,92 @@ test('setup advanced connection can expand and toggle hostname checkbox', async 
   expect(checkedIcon).not.toBe(uncheckedIcon)
 })
 
-test('setup backup file input has visible prepend affordance', async ({ page }) => {
-  await page.goto('/#setup')
+test('firmware configuration backup input has visible prepend affordance', async ({ page }) => {
+  await page.goto('/#firmware')
 
-  await page.getByRole('button', { name: 'Additional setup options' }).click()
-  await expect(page.locator('.v-file-input .v-input__prepend .v-icon svg')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Backup file', exact: true })).toBeAttached()
+  await page.getByRole('tab', { name: 'Configuration' }).click()
+  await expect(page.locator('.v-window-item--active .v-file-input .v-input__prepend .v-icon svg')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Configuration backup file', exact: true })).toBeAttached()
+})
+
+test('P4 firmware upload requires confirmation and keeps the OTA endpoint', async ({ page }) => {
+  let uploadRequests = 0
+  await page.route('**/api/ota/p4', async (route) => {
+    uploadRequests += 1
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) })
+  })
+  await page.goto('/#firmware')
+
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'firmware.p4.bin',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from('p4-firmware'),
+  })
+  await page.getByRole('button', { name: 'Upload to P4' }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'Upload firmware to P4?' })
+  await expect(dialog).toContainText('firmware.p4.bin')
+  expect(uploadRequests).toBe(0)
+  await dialog.getByRole('button', { name: 'Upload firmware' }).click()
+  await expect.poll(() => uploadRequests).toBe(1)
+})
+
+test('H2 firmware upload requires confirmation and keeps the flasher endpoint', async ({ page }) => {
+  let uploadRequests = 0
+  await page.route('**/api/firmware/h2', async (route) => {
+    uploadRequests += 1
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) })
+  })
+  await page.goto('/#firmware')
+  await page.getByRole('tab', { name: 'H2 firmware' }).click()
+
+  await page.locator('.v-window-item--active input[type="file"]').setInputFiles({
+    name: 'firmware.h2.bin',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from('h2-firmware'),
+  })
+  await page.getByRole('button', { name: 'Flash H2' }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'Flash firmware to H2?' })
+  await expect(dialog).toContainText('firmware.h2.bin')
+  expect(uploadRequests).toBe(0)
+  await dialog.getByRole('button', { name: 'Upload firmware' }).click()
+  await expect.poll(() => uploadRequests).toBe(1)
+})
+
+test('configuration restore requires confirmation before replacing settings', async ({ page }) => {
+  await page.goto('/#firmware')
+  await page.getByRole('tab', { name: 'Configuration' }).click()
+
+  let restoreRequests = 0
+  await page.route('**/api/config', async (route) => {
+    if (route.request().method() === 'PUT') restoreRequests += 1
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(apiPayloads['/api/config']),
+    })
+  })
+  await page.locator('.v-window-item--active input[type="file"]').setInputFiles({
+    name: 'bridge-backup.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({
+      config: {
+        bridge: {
+          deviceName: 'Restored bridge',
+          ha: { url: 'https://homeassistant.local:8123' },
+          mappings: [],
+        },
+      },
+    })),
+  })
+  await page.getByRole('button', { name: 'Restore configuration' }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'Restore configuration?' })
+  await expect(dialog).toContainText('bridge-backup.json')
+  expect(restoreRequests).toBe(0)
+  await dialog.getByRole('button', { name: 'Restore configuration' }).click()
+  await expect.poll(() => restoreRequests).toBe(1)
 })
 
 test('setup completes only after all guided checks pass', async ({ page }) => {

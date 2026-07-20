@@ -45,36 +45,19 @@ dl {
   padding: 24px;
 }
 
-.auth-panel__brand,
-.action-panel > div,
-.setup-step > div,
-.readiness-item,
-.selected-file,
-.upload-timing-grid div {
+.auth-panel__brand {
   display: grid;
   min-width: 0;
 }
 
 .auth-panel__brand span,
 .auth-panel__status,
-.section-label,
-.summary-tile span,
-.summary-tile small,
-.readiness-item > span,
-.detail-grid span,
-.setup-step > div span,
-.selected-file span,
-.progress-row,
-.upload-timing-grid span {
+.detail-grid span {
   opacity: var(--v-medium-emphasis-opacity);
 }
 
 .auth-panel__brand span,
-.section-label,
-.readiness-item > span,
-.detail-grid span,
-.setup-step > div span,
-.upload-timing-grid span {
+.detail-grid span {
   font-size: 0.75rem;
   text-transform: uppercase;
 }
@@ -175,9 +158,7 @@ dl {
 }
 
 .page-stack,
-.setup-timeline,
-.firmware-form,
-.usb-mode-form {
+.firmware-form {
   display: grid;
   gap: 24px;
 }
@@ -192,9 +173,7 @@ dl {
   padding-block: 8px 10px;
 }
 
-.update-notice,
-.action-panel,
-.setup-step {
+.update-notice {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -202,64 +181,25 @@ dl {
 }
 
 .update-notice,
-.readiness-item,
-.summary-tile,
 .state-block,
-.setup-step,
 .form-section,
-.selected-file,
-.upload-timing-grid div,
 .detail-grid > div {
   min-width: 0;
   padding: 16px;
 }
 
 .update-notice,
-.readiness-item,
-.setup-step,
-.form-section,
-.selected-file,
-.upload-timing-grid div {
+.form-section {
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   border-radius: var(--app-card-radius);
   background: rgb(var(--v-theme-surface));
   box-shadow: var(--app-card-shadow);
 }
 
-.summary-tile {
-  display: grid;
-  min-height: 156px;
-  align-content: space-between;
-  gap: 12px;
-  border-radius: var(--app-card-radius);
-  box-shadow: var(--app-card-shadow);
-}
-
-.summary-tile span,
-.summary-tile small {
-  line-height: 1.35;
-}
-
-.summary-tile strong {
-  font-size: 1.5rem;
-  font-weight: 500;
-  line-height: 1.12;
-}
-
-.summary-tile .v-chip,
-.setup-step .v-chip {
-  justify-self: start;
-}
-
-.readiness-item,
-.selected-file,
-.upload-timing-grid div,
 .detail-grid > div {
   gap: 4px;
 }
 
-.workflow-grid,
-.readiness-grid,
 .detail-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -292,14 +232,6 @@ dl {
   line-height: 1.35;
 }
 
-.content-grid,
-.firmware-layout {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  align-items: start;
-}
-
 .panel-card {
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   border-radius: var(--app-card-radius);
@@ -307,8 +239,7 @@ dl {
   overflow: visible;
 }
 
-.panel-card:hover,
-.summary-tile:hover {
+.panel-card:hover {
   box-shadow: var(--app-card-shadow-strong);
 }
 
@@ -394,23 +325,9 @@ dl {
   padding-inline: 6px;
 }
 
-.selected-file span,
 .mode-option span {
   font-size: 0.85rem;
   opacity: var(--v-medium-emphasis-opacity);
-}
-
-.progress-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-}
-
-.upload-timing-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
-  gap: 10px;
 }
 
 .json-block,
@@ -471,16 +388,6 @@ dl {
   }
 }
 
-@media (max-width: 1080px) {
-  .workflow-grid,
-  .readiness-grid,
-  .content-grid,
-  .firmware-layout {
-    grid-template-columns: 1fr;
-  }
-
-}
-
 @media (max-width: 900px) {
   .topbar .v-toolbar__content {
     padding-inline: 16px;
@@ -500,16 +407,12 @@ dl {
 }
 
 @media (max-width: 620px) {
-  .workflow-grid,
-  .readiness-grid,
   .mode-options,
   .detail-grid,
   .form-grid {
     grid-template-columns: 1fr;
   }
 
-  .action-panel,
-  .setup-step,
   .page-header,
   .update-notice {
     display: grid;

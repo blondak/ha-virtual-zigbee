@@ -4,11 +4,9 @@ import { useI18n } from 'vue-i18n'
 import {
   ArrowLeft,
   ArrowRight,
-  Download,
   RefreshCw,
   RotateCcw,
   Undo2,
-  Upload,
   Waypoints,
 } from '@lucide/vue'
 import PageHeader from '../components/ui/PageHeader.vue'
@@ -64,30 +62,12 @@ const props = defineProps({
     type: String,
     default: '',
   },
-  backupLoading: {
-    type: Boolean,
-    default: false,
-  },
-  backupError: {
-    type: String,
-    default: '',
-  },
-  restoring: {
-    type: Boolean,
-    default: false,
-  },
-  restoreError: {
-    type: String,
-    default: '',
-  },
 })
 
 const emit = defineEmits({
   navigate: (id) => typeof id === 'string' && id.length > 0,
   saveAndTest: (payload) => typeof payload === 'object' && payload !== null,
   finishSetup: null,
-  backup: null,
-  restore: (file) => typeof File === 'undefined' || file instanceof File,
   refreshH2Status: null,
 })
 
@@ -101,7 +81,6 @@ const haTlsMode = ref('system')
 const haWebSocketTlsMode = ref('inherit')
 const haCaCertPem = ref('')
 const haSkipCertCommonNameCheck = ref(false)
-const restoreFile = ref(null)
 const advancedConnectionPanels = ref(null)
 const additionalOptionsPanels = ref(null)
 const completionDialogOpen = ref(false)
@@ -357,11 +336,6 @@ function confirmCompletionFallback() {
   emit('finishSetup')
 }
 
-function restoreConfiguration() {
-  if (restoreFile.value) {
-    emit('restore', restoreFile.value)
-  }
-}
 </script>
 
 <template>
@@ -702,31 +676,6 @@ function restoreConfiguration() {
               </tbody>
             </v-table>
           </div>
-
-          <v-divider class="my-6" />
-
-          <h2 class="text-subtitle-1 font-weight-medium mb-1">{{ t('setup.backup.title') }}</h2>
-          <p class="text-body-2 text-medium-emphasis mb-4">{{ t('setup.backup.description') }}</p>
-          <v-btn variant="outlined" :loading="backupLoading" :disabled="backupLoading || restoring" @click="$emit('backup')">
-            <template #prepend><Download :size="17" /></template>
-            {{ t('setup.actions.downloadBackup') }}
-          </v-btn>
-
-          <v-form class="d-flex flex-column ga-4 mt-4" @submit.prevent="restoreConfiguration">
-            <v-file-input
-              :label="t('setup.fields.backupFile')"
-              accept="application/json,.json"
-              :disabled="restoring"
-              show-size
-              @update:model-value="restoreFile = Array.isArray($event) ? $event[0] : $event"
-            />
-            <v-btn color="primary" variant="tonal" type="submit" :loading="restoring" :disabled="!restoreFile || restoring || backupLoading">
-              <template #prepend><Upload :size="17" /></template>
-              {{ t('setup.actions.restoreBackup') }}
-            </v-btn>
-          </v-form>
-          <v-alert v-if="backupError" :title="t('setup.errors.backup')" :text="backupError" type="error" role="alert" class="mt-4" />
-          <v-alert v-if="restoreError" :title="t('setup.errors.restore')" :text="restoreError" type="error" role="alert" class="mt-4" />
 
           <template v-if="advancedMode && !setupCompleted">
             <v-divider class="my-6" />

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { Upload } from '@lucide/vue'
+import { useI18n } from 'vue-i18n'
+import { ArchiveRestore, Cpu, Download, Radio, Upload } from '@lucide/vue'
 import JsonBlock from '../components/ui/JsonBlock.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import { toneColor } from '../utils/vuetifyTone'
@@ -54,14 +55,43 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  backupLoading: {
+    type: Boolean,
+    default: false,
+  },
+  backupError: {
+    type: String,
+    default: '',
+  },
+  restoring: {
+    type: Boolean,
+    default: false,
+  },
+  restoreError: {
+    type: String,
+    default: '',
+  },
   uiMode: {
     type: String,
     default: 'standard',
   },
 })
 
-defineEmits(['fileChange', 'upload', 'h2FileChange', 'h2Upload'])
+const emit = defineEmits({
+  fileChange: null,
+  upload: null,
+  h2FileChange: null,
+  h2Upload: null,
+  backup: null,
+  restore: (file) => typeof File === 'undefined' || file instanceof File,
+})
 
+const { t } = useI18n({ useScope: 'global' })
+const activeTab = ref('p4')
+const uploadDialogOpen = ref(false)
+const uploadTarget = ref('')
+const restoreFile = ref(null)
+const restoreDialogOpen = ref(false)
 const nowMs = ref(Date.now())
 let uploadClockTimer = 0
 
@@ -74,31 +104,34 @@ const h2Reachable = computed(() => Boolean(props.h2Status?.reachable))
 const h2Firmware = computed(() => props.h2Status?.firmware ?? {})
 const h2Version = computed(() => h2Firmware.value.version ?? '-')
 const h2FlashSupported = computed(() => Boolean(props.h2Link?.firmwareFlashSupported))
-const h2FlashTone = computed(() => (h2FlashSupported.value ? 'success' : 'warning'))
-const h2RuntimeTone = computed(() => (h2Reachable.value ? 'success' : 'warning'))
-const debugMode = computed(() => props.uiMode === 'debug')
 const h2TransportRestartPending = computed(() => Boolean(props.h2Link?.requiresRestart))
+const advancedMode = computed(() => props.uiMode !== 'standard')
+const debugMode = computed(() => props.uiMode === 'debug')
+const selectedUploadFile = computed(() => (uploadTarget.value === 'h2' ? props.h2FirmwareFile : props.firmwareFile))
+const uploadDialogTitle = computed(() => t(`firmware.uploadDialog.${uploadTarget.value || 'p4'}.title`))
+const uploadDialogTargetLabel = computed(() => t(`firmware.uploadDialog.${uploadTarget.value || 'p4'}.target`))
+const uploadDialogImpact = computed(() => t(`firmware.uploadDialog.${uploadTarget.value || 'p4'}.impact`))
+
 const reportedH2UartBaud = computed(() => {
   const baud = props.h2Status?.uart?.activeBaud ?? props.h2Link?.uart?.activeBaud ?? props.h2Link?.uart?.baud
   return Number.isFinite(baud) && baud > 0 ? baud : 0
 })
 const h2FlashBaud = computed(() => reportedH2UartBaud.value || 460800)
-const h2FlashBaudLabel = computed(() => (reportedH2UartBaud.value > 0 ? `${reportedH2UartBaud.value} baud` : `${h2FlashBaud.value} baud default`))
+const h2FlashBaudLabel = computed(() => (
+  reportedH2UartBaud.value > 0
+    ? t('firmware.values.baud', { value: reportedH2UartBaud.value })
+    : t('firmware.values.defaultBaud', { value: h2FlashBaud.value })
+))
 const h2FirmwareSize = computed(() => Math.max(0, Number(props.h2FirmwareFile?.size ?? 0)))
-const h2UploadTotalBytes = computed(() => {
-  const totalBytes = Number(props.h2UploadStats?.totalBytes ?? 0)
-  return Math.max(totalBytes, h2FirmwareSize.value)
-})
+const h2UploadTotalBytes = computed(() => Math.max(Number(props.h2UploadStats?.totalBytes ?? 0), h2FirmwareSize.value))
 const h2UploadLoadedBytes = computed(() => {
   const loadedBytes = Number(props.h2UploadStats?.loadedBytes ?? 0)
   if (loadedBytes > 0) {
     return Math.min(loadedBytes, h2UploadTotalBytes.value)
   }
-
   if (props.h2UploadProgress > 0 && h2UploadTotalBytes.value > 0) {
     return Math.round((h2UploadTotalBytes.value * props.h2UploadProgress) / 100)
   }
-
   return 0
 })
 const h2UploadStartedAt = computed(() => Number(props.h2UploadStats?.startedAt ?? 0))
@@ -107,109 +140,85 @@ const h2UploadElapsedMs = computed(() => {
   if (h2UploadStartedAt.value <= 0) {
     return 0
   }
-
-  const endAt = props.h2Uploading ? nowMs.value : h2UploadFinishedAt.value || Number(props.h2UploadStats?.updatedAt ?? 0) || nowMs.value
+  const endAt = props.h2Uploading
+    ? nowMs.value
+    : h2UploadFinishedAt.value || Number(props.h2UploadStats?.updatedAt ?? 0) || nowMs.value
   return Math.max(0, endAt - h2UploadStartedAt.value)
 })
 const estimatedH2FlashBytesPerSecond = computed(() => Math.max(1024, (h2FlashBaud.value / 10) * 0.45))
-const plannedH2FlashMs = computed(() => {
-  if (h2UploadTotalBytes.value <= 0) {
-    return 0
-  }
-
-  return (h2UploadTotalBytes.value / estimatedH2FlashBytesPerSecond.value) * 1000 + 3500
-})
+const plannedH2FlashMs = computed(() => (
+  h2UploadTotalBytes.value > 0
+    ? (h2UploadTotalBytes.value / estimatedH2FlashBytesPerSecond.value) * 1000 + 3500
+    : 0
+))
 const h2UploadRateBytesPerSecond = computed(() => {
   const elapsedSeconds = h2UploadElapsedMs.value / 1000
-  if (h2UploadLoadedBytes.value <= 0 || elapsedSeconds < 0.5) {
-    return 0
-  }
-
-  return h2UploadLoadedBytes.value / elapsedSeconds
+  return h2UploadLoadedBytes.value > 0 && elapsedSeconds >= 0.5
+    ? h2UploadLoadedBytes.value / elapsedSeconds
+    : 0
 })
 const h2UploadRemainingMs = computed(() => {
   const remainingBytes = Math.max(0, h2UploadTotalBytes.value - h2UploadLoadedBytes.value)
-  if (remainingBytes <= 0 || h2UploadRateBytesPerSecond.value <= 0) {
-    return 0
-  }
-
-  return (remainingBytes / h2UploadRateBytesPerSecond.value) * 1000
+  return remainingBytes > 0 && h2UploadRateBytesPerSecond.value > 0
+    ? (remainingBytes / h2UploadRateBytesPerSecond.value) * 1000
+    : 0
 })
 const h2EstimatedFlashLabel = computed(() => (plannedH2FlashMs.value > 0 ? `~${formatDuration(plannedH2FlashMs.value, true)}` : '-'))
 const h2UploadRemainingLabel = computed(() => {
-  if (props.h2Uploading && props.h2UploadProgress >= 100) {
-    return 'finalizing'
-  }
-
-  if (props.h2Uploading && h2UploadRemainingMs.value > 0) {
-    return `~${formatDuration(h2UploadRemainingMs.value, true)}`
-  }
-
-  if (props.h2Uploading && plannedH2FlashMs.value > 0) {
-    return h2EstimatedFlashLabel.value
-  }
-
-  if (props.h2UploadProgress >= 100 && h2UploadFinishedAt.value > 0) {
-    return 'done'
-  }
-
+  if (props.h2Uploading && props.h2UploadProgress >= 100) return t('firmware.values.finalizing')
+  if (props.h2Uploading && h2UploadRemainingMs.value > 0) return `~${formatDuration(h2UploadRemainingMs.value, true)}`
+  if (props.h2Uploading && plannedH2FlashMs.value > 0) return h2EstimatedFlashLabel.value
+  if (props.h2UploadProgress >= 100 && h2UploadFinishedAt.value > 0) return t('firmware.values.done')
   return h2EstimatedFlashLabel.value
 })
-const h2UploadElapsedLabel = computed(() => (h2UploadElapsedMs.value > 0 ? formatDuration(h2UploadElapsedMs.value) : '-'))
-const h2UploadRateLabel = computed(() => formatBytesPerSecond(h2UploadRateBytesPerSecond.value))
 const h2UploadTimingItems = computed(() => {
-  if (!props.h2FirmwareFile) {
-    return []
-  }
-
+  if (!props.h2FirmwareFile) return []
   if (props.h2Uploading || props.h2UploadProgress > 0) {
     return [
-      { label: 'Remaining', value: h2UploadRemainingLabel.value },
-      { label: 'Elapsed', value: h2UploadElapsedLabel.value },
-      { label: 'Rate', value: h2UploadRateLabel.value },
+      { label: t('firmware.fields.remaining'), value: h2UploadRemainingLabel.value },
+      { label: t('firmware.fields.elapsed'), value: h2UploadElapsedMs.value > 0 ? formatDuration(h2UploadElapsedMs.value) : '-' },
+      { label: t('firmware.fields.rate'), value: formatBytesPerSecond(h2UploadRateBytesPerSecond.value) },
     ]
   }
-
   return [
-    { label: 'Estimated time', value: h2EstimatedFlashLabel.value },
-    { label: 'UART', value: h2FlashBaudLabel.value },
+    { label: t('firmware.fields.estimatedTime'), value: h2EstimatedFlashLabel.value },
+    { label: t('firmware.fields.uart'), value: h2FlashBaudLabel.value },
   ]
 })
-const h2FlashBlocker = computed(() => {
+const h2Readiness = computed(() => {
+  if (!h2FlashSupported.value && h2TransportRestartPending.value) {
+    return { type: 'warning', text: t('firmware.h2.restartRequired') }
+  }
   if (!h2FlashSupported.value) {
-    if (h2TransportRestartPending.value) {
-      return 'Restart P4 to apply the selected H2 transport before flashing.'
-    }
-    return 'Select a transport that supports H2 firmware flashing in Connections.'
-  }
-  if (!props.h2FirmwareFile) {
-    return 'Select an ESP32-H2 application image before flashing.'
-  }
-  if (props.h2Uploading) {
-    return 'H2 firmware upload is already running.'
+    return { type: 'warning', text: t('firmware.h2.transportRequired') }
   }
   if (!h2Reachable.value) {
-    return 'H2 runtime is offline; flashing can still work if BOOT/RESET wiring is available.'
+    return { type: 'warning', text: t('firmware.h2.offline') }
   }
+  return { type: 'success', text: t('firmware.h2.ready') }
+})
+const h2FlashBlocker = computed(() => {
+  if (!h2FlashSupported.value) return h2Readiness.value.text
+  if (!props.h2FirmwareFile) return t('firmware.h2.selectImage')
+  if (props.h2Uploading) return t('firmware.h2.uploadRunning')
   return ''
 })
 const canUploadH2Firmware = computed(() => Boolean(props.h2FirmwareFile) && h2FlashSupported.value && !props.h2Uploading)
-const h2FlashReadinessItems = computed(() => [
-  {
-    label: 'Transport',
-    value: props.h2Link?.transport || '-',
-    tone: h2FlashSupported.value ? 'success' : 'warning',
-  },
-  {
-    label: 'H2 runtime',
-    value: h2Reachable.value ? 'online' : 'offline',
-    tone: h2Reachable.value ? 'success' : 'warning',
-  },
-  {
-    label: 'Image',
-    value: props.h2FirmwareFile ? formatBytes(props.h2FirmwareFile.size) : 'not selected',
-    tone: props.h2FirmwareFile ? 'success' : 'neutral',
-  },
+const p4TechnicalItems = computed(() => [
+  { label: t('firmware.fields.project'), value: p4App.value.project || '-' },
+  { label: t('firmware.fields.idf'), value: p4App.value.idf || '-' },
+  { label: t('firmware.fields.running'), value: props.ota?.running?.label || '-' },
+  { label: t('firmware.fields.boot'), value: props.ota?.boot?.label || '-' },
+  { label: t('firmware.fields.next'), value: props.ota?.next?.label || '-' },
+  { label: t('firmware.fields.state'), value: p4State.value },
+])
+const h2TechnicalItems = computed(() => [
+  { label: t('firmware.fields.firmware'), value: h2Firmware.value.name || '-' },
+  { label: t('firmware.fields.version'), value: h2Version.value },
+  { label: t('firmware.fields.idf'), value: h2Firmware.value.idf || '-' },
+  { label: t('firmware.fields.build'), value: h2Firmware.value.buildTimestamp || '-' },
+  { label: t('firmware.fields.transport'), value: props.h2Link?.transport || '-' },
+  { label: t('firmware.fields.uart'), value: h2FlashBaudLabel.value },
 ])
 
 watch(
@@ -220,10 +229,7 @@ watch(
       uploadClockTimer = window.setInterval(() => {
         nowMs.value = Date.now()
       }, 1000)
-      return
-    }
-
-    if (!uploading && uploadClockTimer !== 0) {
+    } else if (!uploading && uploadClockTimer !== 0) {
       window.clearInterval(uploadClockTimer)
       uploadClockTimer = 0
     }
@@ -232,284 +238,280 @@ watch(
 )
 
 onBeforeUnmount(() => {
-  if (uploadClockTimer !== 0) {
-    window.clearInterval(uploadClockTimer)
-    uploadClockTimer = 0
-  }
+  if (uploadClockTimer !== 0) window.clearInterval(uploadClockTimer)
 })
 
-function formatDuration(value, roundUp = false) {
-  if (!Number.isFinite(value) || value <= 0) {
-    return '-'
-  }
+function openUploadConfirmation(target) {
+  const file = target === 'h2' ? props.h2FirmwareFile : props.firmwareFile
+  if (!file) return
+  uploadTarget.value = target
+  uploadDialogOpen.value = true
+}
 
+function confirmUpload() {
+  const target = uploadTarget.value
+  uploadDialogOpen.value = false
+  uploadTarget.value = ''
+  if (target === 'h2') emit('h2Upload')
+  if (target === 'p4') emit('upload')
+}
+
+function updateRestoreFile(payload) {
+  restoreFile.value = Array.isArray(payload) ? payload[0] ?? null : payload
+}
+
+function confirmRestore() {
+  if (!restoreFile.value) return
+  restoreDialogOpen.value = false
+  emit('restore', restoreFile.value)
+}
+
+function formatDuration(value, roundUp = false) {
+  if (!Number.isFinite(value) || value <= 0) return '-'
   const totalSeconds = roundUp ? Math.ceil(value / 1000) : Math.floor(value / 1000)
   const minutes = Math.floor(totalSeconds / 60)
   const seconds = totalSeconds % 60
-
-  if (minutes > 0) {
-    return `${minutes}m ${seconds}s`
-  }
-  return `${seconds}s`
+  return minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`
 }
 
 function formatBytes(value) {
-  if (!Number.isFinite(value) || value <= 0) {
-    return '-'
-  }
-
-  if (value >= 1024 * 1024) {
-    return `${(value / (1024 * 1024)).toFixed(1)} MiB`
-  }
-
-  if (value >= 1024) {
-    return `${(value / 1024).toFixed(1)} KiB`
-  }
-
+  if (!Number.isFinite(value) || value <= 0) return '-'
+  if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MiB`
+  if (value >= 1024) return `${(value / 1024).toFixed(1)} KiB`
   return `${Math.round(value)} B`
 }
 
 function formatBytesPerSecond(value) {
-  if (!Number.isFinite(value) || value <= 0) {
-    return '-'
-  }
-
-  if (value >= 1024 * 1024) {
-    return `${(value / (1024 * 1024)).toFixed(1)} MiB/s`
-  }
-
-  if (value >= 1024) {
-    return `${(value / 1024).toFixed(1)} KiB/s`
-  }
-
+  if (!Number.isFinite(value) || value <= 0) return '-'
+  if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MiB/s`
+  if (value >= 1024) return `${(value / 1024).toFixed(1)} KiB/s`
   return `${Math.round(value)} B/s`
 }
 </script>
 
 <template>
   <div class="page-stack">
-    <PageHeader title="Firmware" subtitle="P4 and H2 firmware status and upload" />
+    <PageHeader :title="t('firmware.title')" :subtitle="t('firmware.subtitle')" />
 
-    <v-row dense tag="section" aria-label="Firmware summary">
-      <v-col cols="12" sm="6" lg="3">
-        <v-card tag="article" class="summary-tile">
-          <span>P4 firmware</span>
-          <strong>{{ p4Version }}</strong>
-          <small>{{ p4Build.compact || p4Build.timestamp || '-' }}</small>
-          <v-chip size="small" :color="toneColor(p4StateTone)">{{ p4State }}</v-chip>
-        </v-card>
-      </v-col>
-      <v-col cols="12" sm="6" lg="3">
-        <v-card tag="article" class="summary-tile">
-          <span>H2 firmware</span>
-          <strong>{{ h2Version }}</strong>
-          <small>{{ h2Firmware.buildTimestamp || h2Status?.message || '-' }}</small>
-          <v-chip size="small" :color="toneColor(h2RuntimeTone)">{{ h2Reachable ? 'online' : 'offline' }}</v-chip>
-        </v-card>
-      </v-col>
-      <v-col cols="12" sm="6" lg="3">
-        <v-card tag="article" class="summary-tile">
-          <span>H2 flasher</span>
-          <strong>{{ h2FlashSupported ? 'Ready' : 'Pending' }}</strong>
-          <small>{{ h2Link?.transport || '-' }}</small>
-          <v-chip size="small" :color="toneColor(h2FlashTone)">{{ h2FlashSupported ? 'ready' : 'pending' }}</v-chip>
-        </v-card>
-      </v-col>
-      <v-col cols="12" sm="6" lg="3">
-        <v-card tag="article" class="summary-tile">
-          <span>Next partition</span>
-          <strong>{{ ota?.next?.label || '-' }}</strong>
-          <small>{{ ota?.next ? formatBytes(ota.next.size) : '-' }}</small>
-          <v-chip size="small" color="secondary">ota</v-chip>
-        </v-card>
-      </v-col>
-    </v-row>
+    <v-card>
+      <v-tabs v-model="activeTab" color="primary" grow show-arrows>
+        <v-tab value="p4">
+          <Cpu :size="18" class="mr-2" />
+          {{ t('firmware.tabs.p4') }}
+        </v-tab>
+        <v-tab value="h2">
+          <Radio :size="18" class="mr-2" />
+          {{ t('firmware.tabs.h2') }}
+        </v-tab>
+        <v-tab value="configuration">
+          <ArchiveRestore :size="18" class="mr-2" />
+          {{ t('firmware.tabs.configuration') }}
+        </v-tab>
+      </v-tabs>
+      <v-divider />
 
-    <v-row dense align="start">
-      <v-col cols="12" md="6">
-      <v-card class="panel-card">
-        <v-card-item>
-          <v-card-title>P4 Status</v-card-title>
-        </v-card-item>
-        <v-card-text>
-        <div class="detail-grid">
-          <div>
-            <span>Project</span>
-            <strong>{{ p4App.project || '-' }}</strong>
-          </div>
-          <div>
-            <span>IDF</span>
-            <strong>{{ p4App.idf || '-' }}</strong>
-          </div>
-          <div>
-            <span>Running</span>
-            <strong>{{ ota?.running?.label || '-' }}</strong>
-          </div>
-          <div>
-            <span>Boot</span>
-            <strong>{{ ota?.boot?.label || '-' }}</strong>
-          </div>
-          <div>
-            <span>Next</span>
-            <strong>{{ ota?.next?.label || '-' }}</strong>
-          </div>
-          <div>
-            <span>State</span>
-            <strong>{{ p4State }}</strong>
-          </div>
-        </div>
-        </v-card-text>
-      </v-card>
-      </v-col>
+      <v-window v-model="activeTab">
+        <v-window-item value="p4">
+          <div class="pa-4 pa-sm-6">
+            <v-list lines="two" density="comfortable">
+              <v-list-item :title="p4Version" :subtitle="p4Build.compact || p4Build.timestamp || t('firmware.values.buildUnavailable')">
+                <template #prepend><v-avatar color="primary" variant="tonal"><Cpu :size="20" /></v-avatar></template>
+                <template #append><v-chip size="small" :color="toneColor(p4StateTone)" variant="tonal">{{ p4State }}</v-chip></template>
+              </v-list-item>
+              <v-list-item
+                :title="ota?.next?.label || t('firmware.values.partitionUnavailable')"
+                :subtitle="t('firmware.p4.nextPartition', { size: ota?.next ? formatBytes(ota.next.size) : '-' })"
+              />
+            </v-list>
 
-      <v-col cols="12" md="6">
-      <v-card class="panel-card">
-        <v-card-item>
-          <v-card-title>P4 Firmware Upload</v-card-title>
-          <v-card-subtitle>ESP32-P4 application image</v-card-subtitle>
-        </v-card-item>
-        <v-card-text>
-        <form class="firmware-form" @submit.prevent="$emit('upload')">
-          <v-file-input label="App image" accept=".bin,application/octet-stream" :disabled="uploading" hide-details @update:model-value="$emit('fileChange', $event)" />
+            <v-divider class="my-5" />
 
-          <div class="selected-file" aria-live="polite">
-            <strong>{{ firmwareFile ? firmwareFile.name : 'No file selected' }}</strong>
-            <span v-if="firmwareFile">{{ formatBytes(firmwareFile.size) }}</span>
+            <v-form class="d-flex flex-column ga-4" @submit.prevent="openUploadConfirmation('p4')">
+              <v-file-input
+                :label="t('firmware.fields.p4Image')"
+                accept=".bin,application/octet-stream"
+                :disabled="uploading"
+                show-size
+                clearable
+                @update:model-value="$emit('fileChange', $event)"
+              />
+              <div v-if="uploading || uploadProgress > 0" aria-live="polite">
+                <div class="d-flex justify-space-between text-body-2 mb-2">
+                  <span>{{ t('firmware.values.uploadProgress') }}</span>
+                  <span>{{ uploadProgress }}%</span>
+                </div>
+                <v-progress-linear color="primary" rounded height="8" :model-value="uploadProgress" />
+              </div>
+              <v-alert v-if="uploadError" :title="t('firmware.errors.p4Upload')" :text="uploadError" type="error" variant="tonal" role="alert" />
+              <div class="d-flex justify-end">
+                <v-btn color="primary" variant="flat" type="submit" :disabled="!firmwareFile || uploading" :loading="uploading">
+                  <template #prepend><Upload :size="17" /></template>
+                  {{ t('firmware.actions.uploadP4') }}
+                </v-btn>
+              </div>
+            </v-form>
+
+            <v-expansion-panels v-if="advancedMode" class="mt-6" variant="accordion">
+              <v-expansion-panel :title="t('firmware.technical.p4')">
+                <v-expansion-panel-text>
+                  <v-table density="compact">
+                    <tbody>
+                      <tr v-for="item in p4TechnicalItems" :key="item.label"><th scope="row">{{ item.label }}</th><td>{{ item.value }}</td></tr>
+                    </tbody>
+                  </v-table>
+                  <JsonBlock v-if="debugMode" class="mt-4" :value="ota" :empty-text="t('firmware.values.noOtaStatus')" />
+                </v-expansion-panel-text>
+              </v-expansion-panel>
+            </v-expansion-panels>
           </div>
+        </v-window-item>
 
-          <div v-if="uploading || uploadProgress > 0" class="progress-row">
-            <v-progress-linear color="primary" rounded height="12" :model-value="uploadProgress" />
-            <span>{{ uploadProgress }}%</span>
+        <v-window-item value="h2">
+          <div class="pa-4 pa-sm-6">
+            <v-list lines="two" density="comfortable">
+              <v-list-item :title="h2Version" :subtitle="h2Firmware.buildTimestamp || h2Status?.message || t('firmware.values.buildUnavailable')">
+                <template #prepend><v-avatar color="secondary" variant="tonal"><Radio :size="20" /></v-avatar></template>
+                <template #append>
+                  <v-chip size="small" :color="toneColor(h2Reachable ? 'success' : 'warning')" variant="tonal">
+                    {{ h2Reachable ? t('firmware.values.online') : t('firmware.values.offline') }}
+                  </v-chip>
+                </template>
+              </v-list-item>
+              <v-list-item :title="props.h2Link?.transport || '-'" :subtitle="t('firmware.h2.transport')">
+                <template #append>
+                  <v-chip size="small" :color="toneColor(h2FlashSupported ? 'success' : 'warning')" variant="tonal">
+                    {{ h2FlashSupported ? t('firmware.values.ready') : t('firmware.values.pending') }}
+                  </v-chip>
+                </template>
+              </v-list-item>
+            </v-list>
+
+            <v-alert class="my-5" :type="h2Readiness.type" :text="h2Readiness.text" variant="tonal" />
+
+            <v-form class="d-flex flex-column ga-4" @submit.prevent="openUploadConfirmation('h2')">
+              <v-file-input
+                :label="t('firmware.fields.h2Image')"
+                accept=".bin,application/octet-stream"
+                :disabled="h2Uploading"
+                show-size
+                clearable
+                @update:model-value="$emit('h2FileChange', $event)"
+              />
+              <v-table v-if="h2UploadTimingItems.length > 0" density="compact">
+                <tbody>
+                  <tr v-for="item in h2UploadTimingItems" :key="item.label"><th scope="row">{{ item.label }}</th><td>{{ item.value }}</td></tr>
+                </tbody>
+              </v-table>
+              <div v-if="h2Uploading || h2UploadProgress > 0" aria-live="polite">
+                <div class="d-flex justify-space-between text-body-2 mb-2">
+                  <span>{{ t('firmware.values.uploadProgress') }}</span>
+                  <span>{{ h2UploadProgress }}%</span>
+                </div>
+                <v-progress-linear color="primary" rounded height="8" :model-value="h2UploadProgress" />
+              </div>
+              <v-alert v-if="h2UploadError" :title="t('firmware.errors.h2Upload')" :text="h2UploadError" type="error" variant="tonal" role="alert" />
+              <div class="d-flex justify-end">
+                <v-btn
+                  color="primary"
+                  variant="flat"
+                  type="submit"
+                  :disabled="!canUploadH2Firmware"
+                  :loading="h2Uploading"
+                  :title="h2FlashBlocker || undefined"
+                >
+                  <template #prepend><Upload :size="17" /></template>
+                  {{ t('firmware.actions.uploadH2') }}
+                </v-btn>
+              </div>
+            </v-form>
+
+            <v-expansion-panels v-if="advancedMode" class="mt-6" variant="accordion">
+              <v-expansion-panel :title="t('firmware.technical.h2')">
+                <v-expansion-panel-text>
+                  <v-table density="compact">
+                    <tbody>
+                      <tr v-for="item in h2TechnicalItems" :key="item.label"><th scope="row">{{ item.label }}</th><td>{{ item.value }}</td></tr>
+                    </tbody>
+                  </v-table>
+                </v-expansion-panel-text>
+              </v-expansion-panel>
+            </v-expansion-panels>
           </div>
+        </v-window-item>
 
-          <v-btn color="primary" variant="flat" type="submit" :disabled="!firmwareFile || uploading" :loading="uploading" block>
-            <template #prepend>
-              <Upload :size="17" />
-            </template>
-            {{ uploading ? 'Uploading' : 'Upload to P4' }}
-          </v-btn>
+        <v-window-item value="configuration">
+          <div class="pa-4 pa-sm-6">
+            <section aria-labelledby="firmware-backup-heading">
+              <h2 id="firmware-backup-heading" class="text-h6 mb-1">{{ t('firmware.configuration.backupTitle') }}</h2>
+              <p class="text-body-2 text-medium-emphasis mb-4">{{ t('firmware.configuration.backupText') }}</p>
+              <v-btn variant="outlined" :loading="backupLoading" :disabled="backupLoading || restoring" @click="$emit('backup')">
+                <template #prepend><Download :size="17" /></template>
+                {{ t('firmware.actions.downloadBackup') }}
+              </v-btn>
+              <v-alert v-if="backupError" class="mt-4" :title="t('firmware.errors.backup')" :text="backupError" type="error" variant="tonal" role="alert" />
+            </section>
 
-          <v-alert v-if="uploadError" title="P4 upload failed" :text="uploadError" type="error" role="alert" />
-        </form>
-        </v-card-text>
-      </v-card>
-      </v-col>
+            <v-divider class="my-6" />
 
-      <v-col cols="12" md="6">
-      <v-card class="panel-card">
-        <v-card-item>
-          <v-card-title>H2 Status</v-card-title>
-        </v-card-item>
-        <v-card-text>
-        <div class="detail-grid">
-          <div>
-            <span>Firmware</span>
-            <strong>{{ h2Firmware.name || '-' }}</strong>
+            <section aria-labelledby="firmware-restore-heading">
+              <h2 id="firmware-restore-heading" class="text-h6 mb-1">{{ t('firmware.configuration.restoreTitle') }}</h2>
+              <p class="text-body-2 text-medium-emphasis mb-4">{{ t('firmware.configuration.restoreText') }}</p>
+              <v-form class="d-flex flex-column ga-4" @submit.prevent="restoreDialogOpen = Boolean(restoreFile)">
+                <v-file-input
+                  :label="t('firmware.fields.backupFile')"
+                  accept="application/json,.json"
+                  :disabled="restoring"
+                  show-size
+                  clearable
+                  @update:model-value="updateRestoreFile"
+                />
+                <v-alert v-if="restoreError" :title="t('firmware.errors.restore')" :text="restoreError" type="error" variant="tonal" role="alert" />
+                <div class="d-flex justify-end">
+                  <v-btn color="primary" variant="flat" type="submit" :loading="restoring" :disabled="!restoreFile || restoring || backupLoading">
+                    <template #prepend><ArchiveRestore :size="17" /></template>
+                    {{ t('firmware.actions.restore') }}
+                  </v-btn>
+                </div>
+              </v-form>
+            </section>
           </div>
-          <div>
-            <span>Version</span>
-            <strong>{{ h2Version }}</strong>
-          </div>
-          <div>
-            <span>IDF</span>
-            <strong>{{ h2Firmware.idf || '-' }}</strong>
-          </div>
-          <div>
-            <span>Build</span>
-            <strong>{{ h2Firmware.buildTimestamp || '-' }}</strong>
-          </div>
-          <div>
-            <span>Transport</span>
-            <strong>{{ h2Link?.transport || '-' }}</strong>
-          </div>
-          <div>
-            <span>UART</span>
-            <strong>{{ h2FlashBaudLabel }}</strong>
-          </div>
-        </div>
-        </v-card-text>
-      </v-card>
-      </v-col>
-
-      <v-col cols="12" md="6">
-      <v-card class="panel-card">
-        <v-card-item>
-          <v-card-title>H2 Firmware Upload</v-card-title>
-          <v-card-subtitle>ESP32-H2 application image</v-card-subtitle>
-        </v-card-item>
-        <v-card-text>
-        <form class="firmware-form" @submit.prevent="$emit('h2Upload')">
-          <div class="mode-status-row">
-            <v-chip size="small" :color="toneColor(h2FlashTone)">{{ h2FlashSupported ? 'flasher ready' : 'flasher pending' }}</v-chip>
-            <v-chip size="small" :color="toneColor(h2RuntimeTone)">{{ h2Reachable ? 'H2 online' : 'H2 offline' }}</v-chip>
-          </div>
-
-          <div class="action-panel action-panel--compact">
-            <div>
-              <span class="section-label">Flash readiness</span>
-              <strong>{{ h2FlashSupported ? 'H2 flasher configured' : 'H2 flasher not ready' }}</strong>
-              <p>{{ h2FlashBlocker || 'Ready to upload the selected H2 application image.' }}</p>
-            </div>
-          </div>
-
-          <v-row dense aria-label="H2 flash readiness">
-            <v-col v-for="item in h2FlashReadinessItems" :key="item.label" cols="12" sm="4">
-            <div class="readiness-item">
-              <span>{{ item.label }}</span>
-              <strong>{{ item.value }}</strong>
-              <v-chip size="small" :color="toneColor(item.tone)">{{ item.tone === 'success' ? 'ready' : item.tone }}</v-chip>
-            </div>
-            </v-col>
-          </v-row>
-
-          <v-file-input label="H2 app image" accept=".bin,application/octet-stream" :disabled="h2Uploading" hide-details @update:model-value="$emit('h2FileChange', $event)" />
-
-          <div class="selected-file" aria-live="polite">
-            <strong>{{ h2FirmwareFile ? h2FirmwareFile.name : 'No file selected' }}</strong>
-            <span v-if="h2FirmwareFile">{{ formatBytes(h2FirmwareFile.size) }}</span>
-          </div>
-
-          <div v-if="h2Uploading || h2UploadProgress > 0" class="progress-row">
-            <v-progress-linear color="primary" rounded height="12" :model-value="h2UploadProgress" />
-            <span>{{ h2UploadProgress }}%</span>
-          </div>
-
-          <div v-if="h2UploadTimingItems.length > 0" class="upload-timing-grid" aria-live="polite">
-            <div v-for="item in h2UploadTimingItems" :key="item.label">
-              <span>{{ item.label }}</span>
-              <strong>{{ item.value }}</strong>
-            </div>
-          </div>
-
-          <v-btn
-            color="primary"
-            variant="flat"
-            type="submit"
-            :disabled="!canUploadH2Firmware"
-            :loading="h2Uploading"
-            :title="h2FlashBlocker || undefined"
-            block
-          >
-            <template #prepend>
-              <Upload :size="17" />
-            </template>
-            {{ h2Uploading ? 'Uploading' : 'Flash H2' }}
-          </v-btn>
-
-          <v-alert v-if="h2UploadError" title="H2 flash failed" :text="h2UploadError" type="error" role="alert" />
-        </form>
-        </v-card-text>
-      </v-card>
-      </v-col>
-    </v-row>
-
-    <v-card v-if="debugMode" class="panel-card">
-      <v-card-item>
-        <v-card-title>Raw OTA Status</v-card-title>
-      </v-card-item>
-      <v-card-text>
-        <JsonBlock :value="ota" empty-text="No OTA status" />
-      </v-card-text>
+        </v-window-item>
+      </v-window>
     </v-card>
+
+    <v-dialog v-model="uploadDialogOpen" max-width="560" aria-labelledby="firmware-upload-dialog-title">
+      <v-card>
+        <v-card-title id="firmware-upload-dialog-title">{{ uploadDialogTitle }}</v-card-title>
+        <v-card-text>
+          <v-list lines="two" density="compact">
+            <v-list-item :title="uploadDialogTargetLabel" :subtitle="t('firmware.uploadDialog.targetLabel')" />
+            <v-list-item :title="selectedUploadFile?.name || '-'" :subtitle="t('firmware.uploadDialog.file', { size: formatBytes(selectedUploadFile?.size) })" />
+          </v-list>
+          <v-alert class="mt-4" type="warning" variant="tonal" :text="uploadDialogImpact" />
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="uploadDialogOpen = false">{{ t('firmware.actions.cancel') }}</v-btn>
+          <v-btn color="primary" variant="flat" @click="confirmUpload">{{ t('firmware.actions.confirmUpload') }}</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="restoreDialogOpen" max-width="560" aria-labelledby="firmware-restore-dialog-title">
+      <v-card>
+        <v-card-title id="firmware-restore-dialog-title">{{ t('firmware.restoreDialog.title') }}</v-card-title>
+        <v-card-text>
+          <p>{{ t('firmware.restoreDialog.text') }}</p>
+          <v-list class="mt-3" density="compact">
+            <v-list-item :title="restoreFile?.name || '-'" :subtitle="t('firmware.uploadDialog.file', { size: formatBytes(restoreFile?.size) })" />
+          </v-list>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="restoreDialogOpen = false">{{ t('firmware.actions.cancel') }}</v-btn>
+          <v-btn color="warning" variant="flat" @click="confirmRestore">{{ t('firmware.actions.confirmRestore') }}</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
   </div>
 </template>

@@ -1012,11 +1012,6 @@ async function restoreConfigBackup(file) {
     return
   }
 
-  const confirmed = window.confirm('Restore configuration from this backup file? Current P4 settings will be overwritten.')
-  if (!confirmed) {
-    return
-  }
-
   configBackupError.value = ''
   configBackupMessage.value = ''
   configRestoreError.value = ''
@@ -1762,10 +1757,6 @@ onBeforeUnmount(() => {
       :ui-mode="uiMode"
       :saving="configSaving"
       :save-error="configSaveError"
-      :backup-loading="configBackupLoading"
-      :backup-error="configBackupError"
-      :restoring="configRestoring"
-      :restore-error="configRestoreError"
       :ha-connect-testing="haConnectTesting"
       :ha-connect-error="haConnectError"
       :ha-connect-result="haConnectResult"
@@ -1774,8 +1765,6 @@ onBeforeUnmount(() => {
       @navigate="requestPageNavigation"
       @save-and-test="saveAndTestHa"
       @finish-setup="finishSetup"
-      @backup="downloadConfigBackup"
-      @restore="restoreConfigBackup"
       @refresh-h2-status="fetchH2Status"
     />
 
@@ -1838,11 +1827,17 @@ onBeforeUnmount(() => {
       :h2-upload-progress="h2UploadProgress"
       :h2-upload-stats="h2UploadStats"
       :h2-uploading="h2Uploading"
+      :backup-loading="configBackupLoading"
+      :backup-error="configBackupError"
+      :restoring="configRestoring"
+      :restore-error="configRestoreError"
       :ui-mode="uiMode"
       @file-change="onFirmwareFileChange"
       @upload="uploadFirmware"
       @h2-file-change="onH2FirmwareFileChange"
       @h2-upload="uploadH2Firmware"
+      @backup="downloadConfigBackup"
+      @restore="restoreConfigBackup"
     />
 
     <H2ConnectionPage
