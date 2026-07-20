@@ -1,11 +1,9 @@
 <script setup>
-import { computed, ref } from 'vue'
-import { useI18n } from 'vue-i18n'
-import { findNavigationItem } from '../navigation'
+import { ref } from 'vue'
 import Sidebar from '../components/Sidebar.vue'
 import Topbar from '../components/Topbar.vue'
 
-const props = defineProps({
+defineProps({
   navigationItems: {
     type: Array,
     required: true,
@@ -21,12 +19,9 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['navigate', 'logout'])
-const { t } = useI18n({ useScope: 'global' })
 
 const sidebarCollapsed = ref(false)
 const mobileMenuOpen = ref(false)
-const activeItem = computed(() => findNavigationItem(props.activeId, props.navigationItems))
-const activeTitle = computed(() => t(activeItem.value.labelKey || activeItem.value.label))
 
 function navigate(id) {
   emit('navigate', id)
@@ -37,8 +32,6 @@ function navigate(id) {
 <template>
   <v-layout class="app-shell" :class="{ 'is-sidebar-collapsed': sidebarCollapsed }">
     <Topbar
-      :title="activeTitle"
-      :subtitle="t('app.subtitle')"
       :sidebar-collapsed="sidebarCollapsed"
       :show-logout="showLogout"
       @toggle-sidebar="sidebarCollapsed = !sidebarCollapsed"

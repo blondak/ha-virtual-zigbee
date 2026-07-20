@@ -22,10 +22,6 @@ const { t } = useI18n({ useScope: 'global' })
 function itemLabel(item) {
   return item.labelKey ? t(item.labelKey) : item.label
 }
-
-function itemIsActive(item, activeId) {
-  return item.id === activeId || item.children?.some((child) => itemIsActive(child, activeId))
-}
 </script>
 
 <template>
@@ -36,67 +32,29 @@ function itemIsActive(item, activeId) {
       color="primary"
       :selected="[activeId]"
     >
-      <template v-for="item in items" :key="item.id">
+      <template v-for="(group, groupIndex) in items" :key="group.id">
+        <v-list-subheader v-if="!collapsed && !group.hideLabel">{{ itemLabel(group) }}</v-list-subheader>
+        <v-divider v-else-if="groupIndex > 0" class="my-2" />
+
         <v-list-item
-          v-if="!item.children?.length"
+          v-for="item in group.children || [group]"
+          :key="item.id"
           class="navigation-menu__item"
-          :active="itemIsActive(item, activeId)"
+          :active="item.id === activeId"
           :value="item.id"
-          :title="collapsed ? itemLabel(item) : undefined"
-          :aria-current="itemIsActive(item, activeId) ? 'page' : undefined"
+          :aria-current="item.id === activeId ? 'page' : undefined"
           @click="$emit('navigate', item.id)"
         >
           <template #prepend>
-            <component :is="item.icon" class="navigation-menu__icon" :size="20" aria-hidden="true" />
+            <v-badge :model-value="item.attention" color="warning" dot>
+              <component :is="item.icon" class="navigation-menu__icon" :size="20" aria-hidden="true" />
+            </v-badge>
           </template>
           <v-list-item-title v-if="!collapsed" class="navigation-menu__label">{{ itemLabel(item) }}</v-list-item-title>
-        </v-list-item>
-
-        <v-list-group v-else-if="!collapsed" :value="item.id">
-          <template #activator="{ props: activatorProps }">
-            <v-list-item
-              v-bind="activatorProps"
-              class="navigation-menu__item"
-              :active="itemIsActive(item, activeId)"
-              :value="item.id"
-              :aria-current="item.id === activeId ? 'page' : undefined"
-              @click.stop="$emit('navigate', item.id)"
-            >
-              <template #prepend>
-                <component :is="item.icon" class="navigation-menu__icon" :size="20" aria-hidden="true" />
-              </template>
-              <v-list-item-title class="navigation-menu__label">{{ itemLabel(item) }}</v-list-item-title>
-            </v-list-item>
+          <template v-if="item.attention && !collapsed" #append>
+            <v-chip color="warning" size="x-small" variant="tonal">{{ t('navigation.required') }}</v-chip>
           </template>
-
-          <v-list-item
-            v-for="child in item.children"
-            :key="child.id"
-            class="navigation-menu__item navigation-menu__item--child"
-            :active="itemIsActive(child, activeId)"
-            :value="child.id"
-            :aria-current="itemIsActive(child, activeId) ? 'page' : undefined"
-            @click="$emit('navigate', child.id)"
-          >
-            <template #prepend>
-              <component :is="child.icon" class="navigation-menu__icon" :size="18" aria-hidden="true" />
-            </template>
-            <v-list-item-title class="navigation-menu__label">{{ itemLabel(child) }}</v-list-item-title>
-          </v-list-item>
-        </v-list-group>
-
-        <v-list-item
-          v-else
-          class="navigation-menu__item"
-          :active="itemIsActive(item, activeId)"
-          :value="item.id"
-          :title="itemLabel(item)"
-          :aria-current="itemIsActive(item, activeId) ? 'page' : undefined"
-          @click="$emit('navigate', item.id)"
-        >
-          <template #prepend>
-            <component :is="item.icon" class="navigation-menu__icon" :size="20" aria-hidden="true" />
-          </template>
+          <v-tooltip v-if="collapsed" activator="parent" location="end">{{ itemLabel(item) }}</v-tooltip>
         </v-list-item>
       </template>
     </v-list>

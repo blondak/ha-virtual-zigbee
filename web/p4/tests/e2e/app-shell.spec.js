@@ -135,7 +135,62 @@ test('app shell keeps drawer below the top app bar', async ({ page }, testInfo) 
   }
 
   expect(drawerBox.y).toBeGreaterThanOrEqual(topbarBox.y + topbarBox.height - 1)
+  expect(topbarBox.height).toBe(64)
   await expect(page.locator('.navigation-menu [aria-current="page"]')).toContainText('Dashboard')
+})
+
+test('navigation is grouped and keeps the existing hash routes', async ({ page }, testInfo) => {
+  await page.goto('/#overview')
+  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
+
+  if (testInfo.project.name.includes('mobile')) {
+    await page.getByRole('button', { name: 'Open menu' }).click()
+  }
+
+  const navigation = page.locator('.navigation-menu')
+  await expect(navigation.getByText('Run setup again', { exact: true })).toBeVisible()
+  await expect.poll(() => navigation.locator('.v-list-subheader').allTextContents()).toEqual([
+    'Operations',
+    'Configuration',
+    'Maintenance',
+  ])
+  await expect(navigation.getByRole('option', { name: 'Diagnostics' })).toHaveCount(0)
+
+  await navigation.getByRole('option', { name: 'Devices' }).click()
+  await expect(page).toHaveURL(/#devices$/)
+  await expect(page.getByRole('heading', { name: 'Devices' })).toBeVisible()
+
+  if (testInfo.project.name.includes('mobile')) {
+    await page.getByRole('button', { name: 'Open menu' }).click()
+  }
+  await navigation.getByRole('option', { name: 'Run setup again' }).click()
+  await expect(page).toHaveURL(/#setup$/)
+  await expect(page.getByRole('heading', { name: 'Setup' })).toBeVisible()
+})
+
+test('required setup is promoted above normal navigation', async ({ page }, testInfo) => {
+  await page.route('**/api/config', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ...apiPayloads['/api/config'],
+        setupRequired: true,
+      }),
+    })
+  })
+
+  await page.goto('/#overview')
+  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
+
+  if (testInfo.project.name.includes('mobile')) {
+    await page.getByRole('button', { name: 'Open menu' }).click()
+  }
+
+  const navigation = page.locator('.navigation-menu')
+  await expect(navigation.locator('.v-list-subheader').first()).toHaveText('Getting started')
+  await expect(navigation.getByRole('option', { name: /Setup Required/ })).toBeVisible()
+  await expect(navigation.getByText('Run setup again', { exact: true })).toHaveCount(0)
 })
 
 test('locale follows the browser and can be changed persistently', async ({ page }) => {
@@ -183,7 +238,7 @@ test('preferences are centralized and persist after reload', async ({ page }) =>
 
   await page.reload()
   await expect(page.locator('html')).toHaveClass(/v-theme--dark/)
-  await expect(page.locator('.navigation-menu').getByText('Diagnostics', { exact: true })).toHaveCount(1)
+  await expect(page.locator('.navigation-menu').getByRole('option', { name: 'Diagnostics' })).toHaveCount(1)
 })
 
 test('automatic refresh pauses while the tab is hidden', async ({ page }) => {

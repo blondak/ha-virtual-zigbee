@@ -48,7 +48,6 @@ dl {
 .auth-panel__brand,
 .next-action > div,
 .action-panel > div,
-.sidebar__brand-text,
 .setup-step > div,
 .mapping-row > div:first-child,
 .workflow-step-card,
@@ -121,9 +120,6 @@ dl {
 
 .sidebar__header,
 .sidebar__footer,
-.sidebar__status,
-.topbar__leading,
-.topbar__actions,
 .page-header,
 .page-header__actions,
 .mode-status-row,
@@ -137,8 +133,6 @@ dl {
   gap: 12px;
 }
 
-.sidebar__brand-text strong,
-.sidebar__brand-text span,
 .navigation-menu__label {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -155,29 +149,15 @@ dl {
 }
 
 .sidebar__footer {
-  justify-content: space-between;
+  justify-content: flex-end;
   min-height: 48px;
   padding-top: 12px;
 }
 
-.sidebar__status-dot {
-  width: 8px;
-  height: 8px;
-  flex: 0 0 8px;
-  border-radius: 50%;
-  background: rgb(var(--v-theme-success));
-}
-
 .navigation-menu,
 .navigation-menu__list,
-.topbar__brand,
-.topbar__context,
 .topbar .v-toolbar__append {
   min-width: 0;
-}
-
-.navigation-menu .v-list-group__items {
-  --indent-padding: 0px;
 }
 
 .navigation-menu .v-list-item__prepend {
@@ -193,13 +173,8 @@ dl {
   flex: 0 0 20px;
 }
 
-.navigation-menu__item--child {
-  padding-left: 42px;
-}
-
 .topbar .v-toolbar__content {
   min-width: 0;
-  gap: 16px;
   padding-inline: 24px;
 }
 
@@ -207,29 +182,8 @@ dl {
   margin-inline-start: auto;
 }
 
-.topbar__actions {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-
-.topbar__brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 14px;
-  font-size: 1.2rem;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.topbar__brand .v-avatar {
+.topbar .v-avatar {
   color: rgb(var(--v-theme-primary));
-}
-
-.topbar__context {
-  opacity: var(--v-medium-emphasis-opacity);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .page-header h1 {
@@ -1109,11 +1063,6 @@ dl {
     padding-inline: 16px;
   }
 
-  .topbar__context,
-  .topbar p {
-    display: none;
-  }
-
   .app-main {
     padding: 18px 16px 32px;
   }
@@ -1128,26 +1077,6 @@ dl {
 }
 
 @media (max-width: 620px) {
-  .topbar .v-toolbar__content {
-    align-items: stretch;
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-
-  .topbar__leading {
-    min-width: 0;
-  }
-
-  .topbar .v-toolbar__append {
-    width: 100%;
-    margin-inline-start: 0;
-  }
-
-  .topbar__actions {
-    width: 100%;
-    gap: 8px;
-  }
-
   .summary-grid,
   .workflow-grid,
   .readiness-grid,

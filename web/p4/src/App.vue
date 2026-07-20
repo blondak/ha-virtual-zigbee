@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppLayout from './layouts/AppLayout.vue'
 import { uiModeRank, usePreferences } from './composables/usePreferences'
-import { findNavigationItem, flattenNavigationItems, navigationItems } from './navigation'
+import { createNavigationItems, findNavigationItem, flattenNavigationItems } from './navigation'
 import DeviceStatePage from './pages/DeviceStatePage.vue'
 import DiagnosticsPage from './pages/DiagnosticsPage.vue'
 import FirmwareUpdateNotice from './components/FirmwareUpdateNotice.vue'
@@ -127,7 +127,11 @@ let usbDevicesRequestInFlight = false
 let p4LogsRequestInFlight = false
 let deviceStatesRequestInFlight = false
 
-const visibleNavigationItems = computed(() => filterNavigationItems(navigationItems, uiMode.value))
+const navigationSetupRequired = computed(() => config.value?.setupRequired !== false)
+const visibleNavigationItems = computed(() => filterNavigationItems(
+  createNavigationItems({ setupRequired: navigationSetupRequired.value }),
+  uiMode.value,
+))
 const currentPage = computed(() => findNavigationItem(activePage.value, visibleNavigationItems.value))
 const authConfigured = computed(() => Boolean(authStatus.value?.configured))
 const authAuthenticated = computed(() => Boolean(authStatus.value?.authenticated))
@@ -141,12 +145,18 @@ function modeAllows(currentMode, requiredMode = 'standard') {
 }
 
 function filterNavigationItems(items, currentMode) {
-  return items
-    .filter((item) => modeAllows(currentMode, item.minMode))
-    .map((item) => ({
-      ...item,
-      children: item.children ? filterNavigationItems(item.children, currentMode) : undefined,
-    }))
+  return items.flatMap((item) => {
+    if (!modeAllows(currentMode, item.minMode)) {
+      return []
+    }
+
+    const children = item.children ? filterNavigationItems(item.children, currentMode) : undefined
+    if (!item.route && children?.length === 0) {
+      return []
+    }
+
+    return [{ ...item, children }]
+  })
 }
 
 function applyAuthStatus(payload) {

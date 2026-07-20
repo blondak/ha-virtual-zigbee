@@ -6,14 +6,6 @@ import { useDisplay } from 'vuetify'
 import PreferencesMenu from './PreferencesMenu.vue'
 
 const props = defineProps({
-  title: {
-    type: String,
-    required: true,
-  },
-  subtitle: {
-    type: String,
-    default: '',
-  },
   sidebarCollapsed: {
     type: Boolean,
     default: false,
@@ -26,10 +18,9 @@ const props = defineProps({
 
 const emit = defineEmits(['toggleSidebar', 'openMobileMenu', 'logout'])
 
-const { mdAndDown, smAndDown, xs } = useDisplay()
+const { mdAndDown, smAndDown } = useDisplay()
 const { t } = useI18n({ useScope: 'global' })
 const menuLabel = computed(() => t(mdAndDown.value ? 'common.openMenu' : props.sidebarCollapsed ? 'common.expandSidebar' : 'common.collapseSidebar'))
-const appBarHeight = computed(() => (xs.value ? 112 : 64))
 const showLabels = computed(() => !smAndDown.value)
 
 function toggleMenu() {
@@ -38,26 +29,18 @@ function toggleMenu() {
 </script>
 
 <template>
-  <v-app-bar class="topbar" color="primary" :height="appBarHeight" name="topbar" order="0" tag="header">
-    <div class="topbar__leading">
-      <v-btn variant="text" icon :aria-label="menuLabel" :title="menuLabel" @click="toggleMenu">
-        <Menu :size="20" />
-      </v-btn>
+  <v-app-bar class="topbar" color="primary" height="64" name="topbar" order="0" tag="header">
+    <v-app-bar-nav-icon :aria-label="menuLabel" :title="menuLabel" @click="toggleMenu">
+      <Menu :size="20" />
+    </v-app-bar-nav-icon>
 
-      <div class="topbar__brand">
-        <v-avatar color="surface" size="40">
-          <Cpu :size="22" />
-        </v-avatar>
-        <span v-if="showLabels">{{ t('app.name') }}</span>
-      </div>
-
-      <span class="topbar__context desktop-only">{{ title }}</span>
-    </div>
+    <v-avatar color="surface" size="36" class="ml-2">
+      <Cpu :size="20" />
+    </v-avatar>
+    <v-app-bar-title v-if="showLabels" class="ml-3">{{ t('app.name') }}</v-app-bar-title>
 
     <template #append>
-      <div class="topbar__actions">
-        <PreferencesMenu :show-label="showLabels" :show-logout="showLogout" @logout="$emit('logout')" />
-      </div>
+      <PreferencesMenu :show-label="showLabels" :show-logout="showLogout" @logout="$emit('logout')" />
     </template>
   </v-app-bar>
 </template>

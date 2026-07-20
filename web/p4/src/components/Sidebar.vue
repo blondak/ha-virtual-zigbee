@@ -53,8 +53,7 @@ function onDrawerUpdate(value) {
     tag="aside"
     @update:model-value="onDrawerUpdate"
   >
-    <div class="sidebar__header">
-      <v-list-subheader v-if="!rail">{{ t('app.application') }}</v-list-subheader>
+    <div class="sidebar__header mobile-only">
       <v-btn class="sidebar__close mobile-only" variant="text" icon :aria-label="t('common.closeMenu')" @click="$emit('closeMobile')">
         <X :size="18" />
       </v-btn>
@@ -63,10 +62,6 @@ function onDrawerUpdate(value) {
     <NavigationMenu :items="items" :active-id="activeId" :collapsed="rail" @navigate="$emit('navigate', $event)" />
 
     <div class="sidebar__footer">
-      <div v-if="!rail" class="sidebar__status">
-        <span class="sidebar__status-dot" aria-hidden="true"></span>
-        <span>{{ t('app.localBridge') }}</span>
-      </div>
       <v-btn
         class="desktop-only"
         variant="text"

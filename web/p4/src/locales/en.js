@@ -2,20 +2,25 @@ export default {
   app: {
     name: 'Zigbee Mirror',
     context: 'TaHoma + Home Assistant',
-    subtitle: 'Virtual Zigbee bridge',
-    application: 'Application',
-    localBridge: 'Local bridge',
   },
   navigation: {
     primary: 'Primary navigation',
     dashboard: 'Dashboard',
     setup: 'Setup',
+    runSetupAgain: 'Run setup again',
+    required: 'Required',
     mappings: 'Mappings',
     devices: 'Devices',
     network: 'Network',
     connections: 'H2 + Zigbee',
     firmware: 'Firmware',
     diagnostics: 'Diagnostics',
+    groups: {
+      gettingStarted: 'Getting started',
+      operations: 'Operations',
+      configuration: 'Configuration',
+      maintenance: 'Maintenance',
+    },
   },
   common: {
     loading: 'Loading...',

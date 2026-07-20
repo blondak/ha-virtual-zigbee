@@ -2,20 +2,25 @@ export default {
   app: {
     name: 'Zigbee Mirror',
     context: 'TaHoma + Home Assistant',
-    subtitle: 'Virtuální Zigbee bridge',
-    application: 'Aplikace',
-    localBridge: 'Lokální bridge',
   },
   navigation: {
     primary: 'Hlavní navigace',
     dashboard: 'Přehled',
     setup: 'Nastavení',
+    runSetupAgain: 'Spustit nastavení znovu',
+    required: 'Vyžadováno',
     mappings: 'Mapování',
     devices: 'Zařízení',
     network: 'Síť',
     connections: 'H2 + Zigbee',
     firmware: 'Firmware',
     diagnostics: 'Diagnostika',
+    groups: {
+      gettingStarted: 'První spuštění',
+      operations: 'Provoz',
+      configuration: 'Konfigurace',
+      maintenance: 'Údržba',
+    },
   },
   common: {
     loading: 'Načítání...',
