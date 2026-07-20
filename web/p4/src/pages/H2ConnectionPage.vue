@@ -1,8 +1,22 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { Radio, RefreshCcw, RefreshCw, RotateCcw, Save, Search, Undo2, Unplug } from '@lucide/vue'
+import { useI18n } from 'vue-i18n'
+import {
+  EllipsisVertical,
+  Radio,
+  RefreshCcw,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Search,
+  Undo2,
+  Unplug,
+  Usb,
+} from '@lucide/vue'
+import BridgeStatusList from '../components/ui/BridgeStatusList.vue'
 import JsonBlock from '../components/ui/JsonBlock.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
+import { useBridgeStatus } from '../composables/useBridgeStatus'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges'
 import { toneColor } from '../utils/vuetifyTone'
 
@@ -26,94 +40,28 @@ const fallbackTransports = [
 ]
 
 const props = defineProps({
-  health: {
-    type: Object,
-    default: null,
-  },
-  config: {
-    type: Object,
-    default: null,
-  },
-  h2Link: {
-    type: Object,
-    default: null,
-  },
-  h2Status: {
-    type: Object,
-    default: null,
-  },
-  uiMode: {
-    type: String,
-    default: 'standard',
-  },
-  saving: {
-    type: Boolean,
-    default: false,
-  },
-  restarting: {
-    type: Boolean,
-    default: false,
-  },
-  saveError: {
-    type: String,
-    default: '',
-  },
-  restartError: {
-    type: String,
-    default: '',
-  },
-  h2Restarting: {
-    type: Boolean,
-    default: false,
-  },
-  h2RestartError: {
-    type: String,
-    default: '',
-  },
-  h2StatusError: {
-    type: String,
-    default: '',
-  },
-  h2StatusLoading: {
-    type: Boolean,
-    default: false,
-  },
-  zigbeePairing: {
-    type: Boolean,
-    default: false,
-  },
-  zigbeePairError: {
-    type: String,
-    default: '',
-  },
-  h2ZigbeeScanning: {
-    type: Boolean,
-    default: false,
-  },
-  h2ZigbeeScanError: {
-    type: String,
-    default: '',
-  },
-  zigbeeNetworkAction: {
-    type: String,
-    default: '',
-  },
-  zigbeeNetworkActionError: {
-    type: String,
-    default: '',
-  },
-  usbDevices: {
-    type: Object,
-    default: null,
-  },
-  usbDevicesError: {
-    type: String,
-    default: '',
-  },
-  usbDevicesLoading: {
-    type: Boolean,
-    default: false,
-  },
+  health: { type: Object, default: null },
+  config: { type: Object, default: null },
+  h2Link: { type: Object, default: null },
+  h2Status: { type: Object, default: null },
+  uiMode: { type: String, default: 'standard' },
+  saving: { type: Boolean, default: false },
+  restarting: { type: Boolean, default: false },
+  saveError: { type: String, default: '' },
+  restartError: { type: String, default: '' },
+  h2Restarting: { type: Boolean, default: false },
+  h2RestartError: { type: String, default: '' },
+  h2StatusError: { type: String, default: '' },
+  h2StatusLoading: { type: Boolean, default: false },
+  zigbeePairing: { type: Boolean, default: false },
+  zigbeePairError: { type: String, default: '' },
+  h2ZigbeeScanning: { type: Boolean, default: false },
+  h2ZigbeeScanError: { type: String, default: '' },
+  zigbeeNetworkAction: { type: String, default: '' },
+  zigbeeNetworkActionError: { type: String, default: '' },
+  usbDevices: { type: Object, default: null },
+  usbDevicesError: { type: String, default: '' },
+  usbDevicesLoading: { type: Boolean, default: false },
 })
 
 const emit = defineEmits({
@@ -128,156 +76,84 @@ const emit = defineEmits({
   refreshUsbDevices: null,
 })
 
+const { t } = useI18n({ useScope: 'global' })
 const selectedTransport = ref(fallbackTransports[0].id)
+const advancedPanels = ref(null)
+const disconnectDialogOpen = ref(false)
 
+const advancedMode = computed(() => props.uiMode !== 'standard')
 const debugMode = computed(() => props.uiMode === 'debug')
 const supportedTransports = computed(() => {
   const transports = props.h2Link?.supportedTransports
   return Array.isArray(transports) && transports.length > 0 ? transports : fallbackTransports
 })
+const transportOptions = computed(() => supportedTransports.value.map((transport) => ({
+  title: transport.label,
+  value: transport.id,
+  props: { subtitle: transport.description || transport.id },
+})))
 const currentTransportId = computed(() => props.h2Link?.transport ?? fallbackTransports[0].id)
 const activeTransportId = computed(() => props.h2Link?.activeTransport ?? currentTransportId.value)
-const currentTransport = computed(() =>
-  supportedTransports.value.find((transport) => transport.id === currentTransportId.value) ?? {
-    id: currentTransportId.value,
-    label: currentTransportId.value,
-    description: '',
-    requiresRestart: Boolean(props.h2Link?.requiresRestart),
-    firmwareFlashSupported: false,
-  },
-)
-const selectedTransportDescriptor = computed(() =>
-  supportedTransports.value.find((transport) => transport.id === selectedTransport.value) ?? currentTransport.value,
-)
-const activeLabel = computed(() => {
-  if (activeTransportId.value === 'pending_restart') {
-    return 'Pending restart'
-  }
-
-  return (
-    supportedTransports.value.find((transport) => transport.id === activeTransportId.value)?.label ??
-    activeTransportId.value
-  )
-})
+const currentTransport = computed(() => findTransport(currentTransportId.value))
+const selectedTransportDescriptor = computed(() => findTransport(selectedTransport.value))
+const activeLabel = computed(() => (
+  activeTransportId.value === 'pending_restart'
+    ? t('connections.transport.pendingRestart')
+    : findTransport(activeTransportId.value).label
+))
 const isDirty = computed(() => selectedTransport.value !== currentTransportId.value)
+const restartPending = computed(() => Boolean(props.h2Link?.requiresRestart))
+const flashSupported = computed(() => Boolean(props.h2Link?.firmwareFlashSupported))
 const { discardChanges } = useUnsavedChanges({
   id: 'h2-transport',
   label: 'H2 transport',
   isDirty,
   onDiscard: resetTransport,
 })
-const restartPending = computed(() => Boolean(props.h2Link?.requiresRestart))
-const statusLabel = computed(() => {
-  if (isDirty.value) {
-    return 'restart after save'
-  }
 
-  return restartPending.value ? 'restart pending' : 'active'
-})
-const statusTone = computed(() => (restartPending.value || isDirty.value ? 'warning' : 'success'))
-const flashSupported = computed(() => Boolean(props.h2Link?.firmwareFlashSupported))
 const h2Reachable = computed(() => Boolean(props.h2Status?.reachable))
-const h2StatusLabel = computed(() => (h2Reachable.value ? 'H2 online' : 'H2 offline'))
-const h2StatusTone = computed(() => (h2Reachable.value ? 'success' : 'warning'))
-const h2StatusMessage = computed(() => props.h2Status?.message ?? 'No H2 status yet')
+const h2StatusMessage = computed(() => props.h2Status?.message ?? t('connections.h2.noStatus'))
 const h2Firmware = computed(() => props.h2Status?.firmware ?? {})
 const h2Ota = computed(() => props.h2Status?.ota ?? {})
 const h2EndpointConfig = computed(() => props.h2Status?.endpointConfig ?? {})
 const h2Zigbee = computed(() => props.h2Status?.zigbee ?? {})
 const h2UptimeLabel = computed(() => formatDuration(props.h2Status?.uptimeMs))
-const h2OtaLabel = computed(() => {
-  if (!h2Ota.value.active) {
-    return 'idle'
-  }
-
-  return `${h2Ota.value.written ?? 0} / ${h2Ota.value.expectedSize ?? 0} bytes`
-})
+const h2OtaLabel = computed(() => (
+  h2Ota.value.active
+    ? `${h2Ota.value.written ?? 0} / ${h2Ota.value.expectedSize ?? 0} bytes`
+    : t('connections.h2.otaIdle')
+))
 const canRestartH2 = computed(() => h2Reachable.value && !h2Ota.value.active && !props.h2Restarting)
-const usbDeviceList = computed(() => (Array.isArray(props.usbDevices?.devices) ? props.usbDevices.devices : []))
-const usbDeviceCount = computed(() => props.usbDevices?.numDevices ?? usbDeviceList.value.length)
-const usbDeviceCountLabel = computed(() => `${usbDeviceCount.value} ${usbDeviceCount.value === 1 ? 'device' : 'devices'}`)
-const usbClientCount = computed(() => props.usbDevices?.numClients ?? 0)
-const usbClientCountLabel = computed(() => `${usbClientCount.value} ${usbClientCount.value === 1 ? 'client' : 'clients'}`)
-const usbHostInstalled = computed(() => Boolean(props.usbDevices?.hostInstalled))
-const usbHostTone = computed(() => (usbHostInstalled.value ? 'success' : 'warning'))
-const usbHostLabel = computed(() => (usbHostInstalled.value ? 'USB host installed' : 'USB host off'))
-const usbDevicesMessage = computed(() => props.usbDevices?.message ?? 'No USB devices detected')
-const uartPinLabel = computed(() => {
-  const uart = props.h2Link?.uart
-  if (!uart) {
-    return 'not reported'
-  }
 
-  return `TX GPIO${uart.txGpio} / RX GPIO${uart.rxGpio}`
-})
-const reportedH2UartBaud = computed(() => {
-  const baud = props.h2Status?.uart?.activeBaud ?? props.h2Link?.uart?.activeBaud ?? props.h2Link?.uart?.baud
-  return Number.isFinite(baud) && baud > 0 ? baud : 0
-})
-const uartBaudLabel = computed(() => (reportedH2UartBaud.value > 0 ? `${reportedH2UartBaud.value} baud` : 'not reported'))
-const haConfigured = computed(() => Boolean(props.config?.config?.ha?.tokenConfigured))
-const haStatus = computed(() => props.health?.ha ?? 'unknown')
-const haStatusLabel = computed(() => (haStatus.value === 'connected' ? 'connected' : haConfigured.value ? 'configured' : 'not configured'))
-const haStatusTone = computed(() => (haStatus.value === 'connected' ? 'success' : 'warning'))
-const zigbeeStatus = computed(() => {
-  if (h2Zigbee.value.joined) {
-    return 'joined'
-  }
-  if (h2Reachable.value && h2Zigbee.value.routingEnabled) {
-    return 'H2 online'
-  }
-  if (h2Reachable.value) {
-    return 'H2 reachable'
-  }
-  return props.health?.zigbeeLink ?? 'unknown'
-})
-const zigbeeStatusTone = computed(() => (h2Reachable.value || h2Zigbee.value.joined ? 'success' : 'warning'))
-const zigbeeRoleLabel = computed(() => h2Zigbee.value.role || 'unknown')
+const { statusItems } = useBridgeStatus(props)
+const connectionStatusItems = computed(() => statusItems.value.filter((item) => ['h2', 'zigbee'].includes(item.id)))
+
+const zigbeeRoleLabel = computed(() => h2Zigbee.value.role || t('bridgeStatus.values.unknown'))
 const zigbeeRuntimeLabel = computed(() => {
   if (!h2Reachable.value) {
-    return 'H2 offline'
+    return t('bridgeStatus.values.offline')
   }
   if (h2Zigbee.value.pairingActive) {
-    return `pairing ${formatDuration(zigbeePairingRemainingSeconds.value * 1000)}`
+    return t('connections.zigbee.runtimePairing', { duration: formatDuration(zigbeePairingRemainingSeconds.value * 1000) })
   }
   if (h2Zigbee.value.pairingRequested) {
-    return 'pairing queued'
+    return t('connections.zigbee.runtimeQueued')
   }
   if (h2Zigbee.value.restartRequired) {
-    return 'restart required'
+    return t('bridgeStatus.values.restartRequired')
   }
   if (h2Zigbee.value.waitingForConfig) {
-    return 'waiting for mapping'
+    return t('bridgeStatus.values.waitingForMapping')
   }
   if (h2Zigbee.value.started) {
-    return h2Zigbee.value.joined ? 'joined' : 'ready to pair'
+    return h2Zigbee.value.joined ? t('connections.zigbee.joined') : t('bridgeStatus.values.readyToPair')
   }
-  return 'not started'
+  return t('bridgeStatus.values.notStarted')
 })
-const zigbeeRuntimeTone = computed(() => {
-  if (h2Zigbee.value.joined) {
-    return 'success'
-  }
-  if (
-    h2Zigbee.value.pairingActive ||
-    h2Zigbee.value.pairingRequested ||
-    h2Zigbee.value.waitingForConfig ||
-    h2Zigbee.value.restartRequired
-  ) {
-    return 'warning'
-  }
-  if (h2Zigbee.value.started) {
-    return 'neutral'
-  }
-  return 'neutral'
-})
-const zigbeeRoutingLabel = computed(() => (h2Zigbee.value.routingEnabled ? 'routing enabled' : 'routing off'))
-const zigbeeRoutingTone = computed(() => (h2Zigbee.value.routingEnabled ? 'success' : 'warning'))
 const zigbeeActiveEndpointLabel = computed(() => {
-  const endpoint = h2Zigbee.value.activeEndpoint
+  const endpoint = Number(h2Zigbee.value.activeEndpoint)
   return Number.isFinite(endpoint) && endpoint > 0 ? endpoint : '-'
 })
-const zigbeeCommandsReceivedLabel = computed(() => h2Zigbee.value.commandsReceived ?? 0)
 const zigbeePairingWindowSeconds = computed(() => {
   const windowSeconds = Number(h2Zigbee.value.pairingWindowSeconds)
   return Number.isFinite(windowSeconds) && windowSeconds > 0 ? windowSeconds : 180
@@ -286,17 +162,15 @@ const zigbeePairingRemainingSeconds = computed(() => {
   const remainingSeconds = Number(h2Zigbee.value.pairingRemainingSeconds)
   return Number.isFinite(remainingSeconds) && remainingSeconds > 0 ? remainingSeconds : 0
 })
-const zigbeePairingWindowLabel = computed(() => formatDuration(zigbeePairingWindowSeconds.value * 1000))
 const zigbeePairingRemainingLabel = computed(() => {
   if (h2Zigbee.value.pairingActive) {
-    return `${formatDuration(zigbeePairingRemainingSeconds.value * 1000)} remaining`
+    return t('connections.zigbee.remaining', { duration: formatDuration(zigbeePairingRemainingSeconds.value * 1000) })
   }
   if (h2Zigbee.value.pairingRequested) {
-    return 'queued'
+    return t('connections.zigbee.queued')
   }
-  return 'closed'
+  return t('connections.zigbee.closed')
 })
-const zigbeeFactoryNewLabel = computed(() => (h2Zigbee.value.factoryNew ? 'yes' : 'no'))
 const zigbeeNetworkLabel = computed(() => {
   const panId = Number(h2Zigbee.value.panId)
   const channel = Number(h2Zigbee.value.channel)
@@ -304,721 +178,526 @@ const zigbeeNetworkLabel = computed(() => {
   if (!Number.isFinite(panId) || panId <= 0 || !Number.isFinite(channel) || channel <= 0) {
     return '-'
   }
-
   return `PAN ${formatHex16(panId)} / ch ${channel} / ${formatHex16(shortAddress)}`
 })
-const zigbeeLastSignalLabel = computed(() => {
-  const signalName = h2Zigbee.value.lastSignalName || 'none'
-  const statusName = h2Zigbee.value.lastStatusName || 'none'
-  return `${signalName} / ${statusName}`
-})
-const zigbeeLastEventLabel = computed(() => h2Zigbee.value.lastEvent || '-')
+const zigbeeLastSignalLabel = computed(() => (
+  `${h2Zigbee.value.lastSignalName || t('connections.common.none')} / ${h2Zigbee.value.lastStatusName || t('connections.common.none')}`
+))
 const h2ZigbeeScan = computed(() => h2Zigbee.value.scan ?? {})
-const h2ZigbeeScanNetworks = computed(() =>
-  Array.isArray(h2ZigbeeScan.value.networks) ? h2ZigbeeScan.value.networks : [],
-)
+const h2ZigbeeScanNetworks = computed(() => (
+  Array.isArray(h2ZigbeeScan.value.networks) ? h2ZigbeeScan.value.networks : []
+))
 const h2ZigbeeScanActive = computed(() => Boolean(h2ZigbeeScan.value.active))
-const h2ZigbeeScanStatusLabel = computed(() => {
-  if (h2ZigbeeScanActive.value) {
-    return 'scan running'
-  }
+const h2ZigbeeScanStatusLabel = computed(() => (
+  h2ZigbeeScanActive.value
+    ? t('connections.scan.running')
+    : h2ZigbeeScan.value.statusName || t('connections.scan.notScanned')
+))
 
-  return h2ZigbeeScan.value.statusName || 'not scanned'
-})
-const h2ZigbeeScanNetworksLabel = computed(() => {
-  const count = h2ZigbeeScanNetworks.value.length
-  return `${count} ${count === 1 ? 'network' : 'networks'}`
-})
-const h2ZigbeeScanEventLabel = computed(() => h2ZigbeeScan.value.lastEvent || '-')
-const canStartZigbeePairing = computed(() =>
-  h2Reachable.value &&
-  h2Zigbee.value.started &&
-  !h2Zigbee.value.joined &&
-  !h2Zigbee.value.restartRequired &&
-  !h2Zigbee.value.waitingForConfig &&
-  !h2Zigbee.value.pairingRequested &&
-  !h2Zigbee.value.pairingActive &&
-  !props.zigbeePairing &&
-  !h2Ota.value.active,
-)
-const canStartH2ZigbeeScan = computed(() =>
-  h2Reachable.value &&
-  h2Zigbee.value.started &&
-  !h2Zigbee.value.restartRequired &&
-  !h2Zigbee.value.waitingForConfig &&
-  !h2Zigbee.value.pairingRequested &&
-  !h2Zigbee.value.pairingActive &&
-  !props.zigbeePairing &&
-  !props.h2ZigbeeScanning &&
-  !h2ZigbeeScanActive.value &&
-  !h2Ota.value.active,
-)
+const canStartZigbeePairing = computed(() => (
+  h2Reachable.value
+  && h2Zigbee.value.started
+  && !h2Zigbee.value.joined
+  && !h2Zigbee.value.restartRequired
+  && !h2Zigbee.value.waitingForConfig
+  && !h2Zigbee.value.pairingRequested
+  && !h2Zigbee.value.pairingActive
+  && !props.zigbeePairing
+  && !h2Ota.value.active
+))
+const canStartH2ZigbeeScan = computed(() => (
+  h2Reachable.value
+  && h2Zigbee.value.started
+  && !h2Zigbee.value.restartRequired
+  && !h2Zigbee.value.waitingForConfig
+  && !h2Zigbee.value.pairingRequested
+  && !h2Zigbee.value.pairingActive
+  && !props.zigbeePairing
+  && !props.h2ZigbeeScanning
+  && !h2ZigbeeScanActive.value
+  && !h2Ota.value.active
+))
 const zigbeeNetworkActionBusy = computed(() => Boolean(props.zigbeeNetworkAction))
-const canDisconnectZigbeeNetwork = computed(() =>
-  h2Reachable.value &&
-  h2Zigbee.value.started &&
-  h2Zigbee.value.joined &&
-  !h2Zigbee.value.pairingRequested &&
-  !h2Zigbee.value.pairingActive &&
-  !props.zigbeePairing &&
-  !props.h2ZigbeeScanning &&
-  !zigbeeNetworkActionBusy.value &&
-  !h2Ota.value.active,
-)
-const canReconnectZigbeeNetwork = computed(() =>
-  h2Reachable.value &&
-  h2Zigbee.value.started &&
-  !h2Zigbee.value.restartRequired &&
-  !h2Zigbee.value.waitingForConfig &&
-  !h2Zigbee.value.pairingRequested &&
-  !h2Zigbee.value.pairingActive &&
-  !props.zigbeePairing &&
-  !props.h2ZigbeeScanning &&
-  !zigbeeNetworkActionBusy.value &&
-  !h2Ota.value.active,
-)
-const zigbeeActionItems = computed(() => [
-  {
-    id: 'restart',
-    label: 'Restart H2',
-    detail: 'Rebuild Zigbee endpoints after mapping or endpoint-type changes.',
-    icon: RotateCcw,
-    variant: 'primary',
-    visible: Boolean(h2Zigbee.value.restartRequired),
-    disabled: !canRestartH2.value,
-    loading: props.h2Restarting,
-  },
-  {
-    id: 'pair',
-    label: 'Pair Zigbee',
-    detail: 'Open a pairing window when the device is not joined yet.',
-    icon: Radio,
-    variant: 'primary',
-    visible: !h2Zigbee.value.joined,
-    disabled: !canStartZigbeePairing.value,
-    loading: props.zigbeePairing,
-  },
-  {
-    id: 'rejoin',
-    label: h2Zigbee.value.joined ? 'Reannounce' : 'Reconnect',
-    detail: h2Zigbee.value.joined
-      ? 'Ask H2 to announce itself on the current network. Coordinators may still keep cached descriptors.'
-      : 'Try to reconnect or start a bounded pairing window.',
-    icon: RefreshCcw,
-    variant: h2Zigbee.value.joined ? 'secondary' : 'primary',
-    visible: true,
-    disabled: !canReconnectZigbeeNetwork.value,
-    loading: props.zigbeeNetworkAction === 'rejoin',
-  },
-  {
-    id: 'scan',
-    label: 'Scan Networks',
-    detail: 'Diagnostic scan for nearby Zigbee networks.',
-    icon: Search,
-    variant: 'secondary',
-    visible: true,
-    disabled: !canStartH2ZigbeeScan.value,
-    loading: props.h2ZigbeeScanning || h2ZigbeeScanActive.value,
-  },
-  {
-    id: 'leave',
-    label: 'Disconnect',
-    detail: 'Leave the current network. Pairing will be required again.',
-    icon: Unplug,
-    variant: 'secondary',
-    visible: Boolean(h2Zigbee.value.joined),
-    disabled: !canDisconnectZigbeeNetwork.value,
-    loading: props.zigbeeNetworkAction === 'leave',
-  },
-])
+const canDisconnectZigbeeNetwork = computed(() => (
+  h2Reachable.value
+  && h2Zigbee.value.started
+  && h2Zigbee.value.joined
+  && !h2Zigbee.value.pairingRequested
+  && !h2Zigbee.value.pairingActive
+  && !props.zigbeePairing
+  && !props.h2ZigbeeScanning
+  && !zigbeeNetworkActionBusy.value
+  && !h2Ota.value.active
+))
+const canReconnectZigbeeNetwork = computed(() => (
+  h2Reachable.value
+  && h2Zigbee.value.started
+  && !h2Zigbee.value.restartRequired
+  && !h2Zigbee.value.waitingForConfig
+  && !h2Zigbee.value.pairingRequested
+  && !h2Zigbee.value.pairingActive
+  && !props.zigbeePairing
+  && !props.h2ZigbeeScanning
+  && !zigbeeNetworkActionBusy.value
+  && !h2Ota.value.active
+))
+
 const primaryZigbeeAction = computed(() => {
   if (h2Zigbee.value.restartRequired) {
-    return zigbeeActionItems.value.find((item) => item.id === 'restart')
+    return {
+      id: 'restart',
+      label: t('connections.actions.restartH2'),
+      detail: t('connections.actions.restartDetail'),
+      icon: RotateCcw,
+      disabled: !canRestartH2.value,
+      loading: props.h2Restarting,
+    }
   }
   if (!h2Zigbee.value.joined) {
-    return zigbeeActionItems.value.find((item) => item.id === 'pair')
+    return {
+      id: 'pair',
+      label: t('connections.actions.pair'),
+      detail: t('connections.actions.pairDetail'),
+      icon: Radio,
+      disabled: !canStartZigbeePairing.value,
+      loading: props.zigbeePairing,
+    }
   }
-  return zigbeeActionItems.value.find((item) => item.id === 'rejoin')
+  return {
+    id: 'rejoin',
+    label: t('connections.actions.reannounce'),
+    detail: t('connections.actions.reannounceDetail'),
+    icon: RefreshCcw,
+    disabled: !canReconnectZigbeeNetwork.value,
+    loading: props.zigbeeNetworkAction === 'rejoin',
+  }
 })
-const secondaryZigbeeActions = computed(() =>
-  zigbeeActionItems.value.filter((item) => item.visible && item.id !== primaryZigbeeAction.value?.id),
-)
 const zigbeeActionTitle = computed(() => {
   if (h2Zigbee.value.restartRequired) {
-    return 'Endpoint restart needed'
+    return t('connections.recommended.restart')
   }
   if (h2Zigbee.value.waitingForConfig) {
-    return 'Add at least one mapping first'
+    return t('connections.recommended.mapping')
   }
   if (h2Zigbee.value.pairingActive || h2Zigbee.value.pairingRequested) {
-    return 'Pairing is in progress'
+    return t('connections.recommended.pairing')
   }
   if (h2Zigbee.value.joined) {
-    return 'Zigbee is joined'
+    return t('connections.recommended.joined')
   }
   if (h2Zigbee.value.started) {
-    return 'Ready to pair'
+    return t('connections.recommended.ready')
   }
-  if (h2Reachable.value) {
-    return 'Zigbee stack is not started'
-  }
-  return 'H2 is offline'
+  return h2Reachable.value ? t('connections.recommended.notStarted') : t('connections.recommended.offline')
 })
 const zigbeeActionDetail = computed(() => {
-  if (primaryZigbeeAction.value?.disabled && h2Zigbee.value.lastEvent) {
+  if (h2Zigbee.value.pairingActive || h2Zigbee.value.pairingRequested) {
+    return zigbeePairingRemainingLabel.value
+  }
+  if (primaryZigbeeAction.value.disabled && h2Zigbee.value.lastEvent) {
     return h2Zigbee.value.lastEvent
   }
-  return primaryZigbeeAction.value?.detail || h2StatusMessage.value
+  return primaryZigbeeAction.value.detail || h2StatusMessage.value
 })
 
-watch(
-  () => currentTransportId.value,
-  resetTransport,
-  { immediate: true },
-)
+const zigbeeDetailItems = computed(() => [
+  { label: t('connections.zigbeeDetails.role'), value: zigbeeRoleLabel.value },
+  { label: t('connections.zigbeeDetails.stack'), value: zigbeeRuntimeLabel.value },
+  { label: t('connections.zigbeeDetails.syncedEndpoints'), value: h2EndpointConfig.value.count ?? 0 },
+  { label: t('connections.zigbeeDetails.activeEndpoint'), value: zigbeeActiveEndpointLabel.value },
+  { label: t('connections.zigbeeDetails.commands'), value: h2Zigbee.value.commandsReceived ?? 0 },
+  { label: t('connections.zigbeeDetails.pairWindow'), value: formatDuration(zigbeePairingWindowSeconds.value * 1000) },
+  { label: t('connections.zigbeeDetails.pairState'), value: zigbeePairingRemainingLabel.value },
+  { label: t('connections.zigbeeDetails.factoryNew'), value: boolLabel(h2Zigbee.value.factoryNew) },
+  { label: t('connections.zigbeeDetails.network'), value: zigbeeNetworkLabel.value },
+  { label: t('connections.zigbeeDetails.lastSignal'), value: zigbeeLastSignalLabel.value },
+  { label: t('connections.zigbeeDetails.lastEvent'), value: h2Zigbee.value.lastEvent || '-' },
+  { label: t('connections.zigbeeDetails.scan'), value: h2ZigbeeScanStatusLabel.value },
+])
+const h2RuntimeItems = computed(() => [
+  { label: t('connections.h2Details.firmware'), value: h2Firmware.value.name || '-' },
+  { label: t('connections.h2Details.version'), value: h2Firmware.value.version || '-' },
+  { label: t('connections.h2Details.build'), value: h2Firmware.value.buildTimestamp || '-' },
+  { label: t('connections.h2Details.idf'), value: h2Firmware.value.idf || '-' },
+  { label: t('connections.h2Details.uptime'), value: h2UptimeLabel.value },
+  { label: t('connections.h2Details.ota'), value: h2OtaLabel.value },
+  { label: t('connections.h2Details.endpointConfig'), value: `${h2EndpointConfig.value.count ?? 0} / rev ${h2EndpointConfig.value.revision ?? 0}` },
+  { label: t('connections.h2Details.uartBaud'), value: uartBaudLabel.value },
+])
+const transportDetailItems = computed(() => [
+  { label: t('connections.transport.active'), value: activeLabel.value },
+  { label: t('connections.transport.stored'), value: currentTransport.value.label },
+  { label: t('connections.transport.selected'), value: selectedTransportDescriptor.value.label },
+  { label: t('connections.transport.usbMode'), value: props.h2Link?.p4UsbMode ?? selectedTransportDescriptor.value.p4UsbMode },
+  { label: t('connections.transport.uartPins'), value: uartPinLabel.value },
+  { label: t('connections.transport.uartBaud'), value: uartBaudLabel.value },
+])
+
+const usbDeviceList = computed(() => (Array.isArray(props.usbDevices?.devices) ? props.usbDevices.devices : []))
+const usbHostInstalled = computed(() => Boolean(props.usbDevices?.hostInstalled))
+const usbDevicesMessage = computed(() => props.usbDevices?.message ?? t('connections.usb.noDevices'))
+const reportedH2UartBaud = computed(() => {
+  const baud = props.h2Status?.uart?.activeBaud ?? props.h2Link?.uart?.activeBaud ?? props.h2Link?.uart?.baud
+  return Number.isFinite(baud) && baud > 0 ? baud : 0
+})
+const uartBaudLabel = computed(() => (
+  reportedH2UartBaud.value > 0 ? `${reportedH2UartBaud.value} baud` : t('connections.common.notReported')
+))
+const uartPinLabel = computed(() => {
+  const uart = props.h2Link?.uart
+  return uart ? `TX GPIO${uart.txGpio} / RX GPIO${uart.rxGpio}` : t('connections.common.notReported')
+})
+
+watch(currentTransportId, resetTransport, { immediate: true })
+
+function findTransport(id) {
+  return supportedTransports.value.find((transport) => transport.id === id) ?? {
+    id,
+    label: id || '-',
+    description: '',
+    p4UsbMode: '-',
+    firmwareFlashSupported: false,
+  }
+}
 
 function resetTransport(transport = currentTransportId.value) {
   selectedTransport.value = transport
 }
 
 function saveTransport() {
-  emit('save', selectedTransport.value)
+  if (isDirty.value) {
+    emit('save', selectedTransport.value)
+  }
 }
 
-function runZigbeeAction(action) {
+function runPrimaryZigbeeAction() {
+  const action = primaryZigbeeAction.value
   if (!action || action.disabled) {
     return
   }
-
   if (action.id === 'restart') {
     emit('restartH2')
   } else if (action.id === 'pair') {
     emit('startZigbeePairing')
-  } else if (action.id === 'scan') {
-    emit('startH2ZigbeeScan')
-  } else if (action.id === 'leave') {
-    emit('disconnectZigbeeNetwork')
-  } else if (action.id === 'rejoin') {
+  } else {
     emit('reconnectZigbeeNetwork')
   }
 }
 
-function actionButtonVariant(action) {
-  return action?.variant === 'primary' ? 'flat' : 'outlined'
-}
-
-function actionButtonColor(action) {
-  return action?.variant === 'primary' ? 'primary' : undefined
+function confirmDisconnect() {
+  disconnectDialogOpen.value = false
+  emit('disconnectZigbeeNetwork')
 }
 
 function formatDuration(value) {
   if (!Number.isFinite(value) || value <= 0) {
     return '-'
   }
-
   const totalSeconds = Math.floor(value / 1000)
   const days = Math.floor(totalSeconds / 86400)
   const hours = Math.floor((totalSeconds % 86400) / 3600)
   const minutes = Math.floor((totalSeconds % 3600) / 60)
   const seconds = totalSeconds % 60
-
-  if (days > 0) {
-    return `${days}d ${hours}h`
-  }
-  if (hours > 0) {
-    return `${hours}h ${minutes}m`
-  }
-  if (minutes > 0) {
-    return `${minutes}m ${seconds}s`
-  }
+  if (days > 0) return `${days}d ${hours}h`
+  if (hours > 0) return `${hours}h ${minutes}m`
+  if (minutes > 0) return `${minutes}m ${seconds}s`
   return `${seconds}s`
 }
 
 function formatHex16(value) {
-  if (!Number.isFinite(value) || value < 0) {
-    return '0x0000'
-  }
-
-  return `0x${Math.trunc(value).toString(16).padStart(4, '0')}`
+  return Number.isFinite(value) && value >= 0
+    ? `0x${Math.trunc(value).toString(16).padStart(4, '0')}`
+    : '0x0000'
 }
 
 function boolLabel(value) {
-  return value ? 'yes' : 'no'
+  return value ? t('connections.common.yes') : t('connections.common.no')
 }
 
 function usbDeviceTitle(device) {
-  return device.product || device.manufacturer || `USB address ${device.address ?? '-'}`
+  return device.product || device.manufacturer || t('connections.usb.addressTitle', { address: device.address ?? '-' })
 }
 
 function usbVidPid(device) {
-  if (device.vid && device.pid) {
-    return `${device.vid}:${device.pid}`
-  }
-
-  return device.openError || 'VID/PID unavailable'
-}
-
-function usbClassLabel(device) {
-  if (device.deviceClass === undefined || device.deviceClass === null) {
-    return 'Class unavailable'
-  }
-
-  return `Class ${device.deviceClass} / ${device.deviceSubClass ?? '-'} / ${device.deviceProtocol ?? '-'}`
+  return device.vid && device.pid ? `${device.vid}:${device.pid}` : device.openError || '-'
 }
 </script>
 
 <template>
   <div class="page-stack">
-    <PageHeader title="H2 + Zigbee" subtitle="H2 transport, Zigbee pairing and radio state" />
+    <PageHeader :title="t('connections.title')" :subtitle="t('connections.subtitle')" />
 
-    <v-row dense align="start">
-      <v-col cols="12" md="6">
-      <v-card class="panel-card">
-        <v-card-item>
-          <v-card-title>Home Assistant</v-card-title>
-        </v-card-item>
-        <v-card-text>
-        <div class="mode-status-row">
-          <v-chip size="small" :color="toneColor(haStatusTone)">{{ haStatusLabel }}</v-chip>
-          <v-chip size="small" :color="toneColor(haConfigured ? 'success' : 'warning')">
-            {{ haConfigured ? 'token configured' : 'token missing' }}
-          </v-chip>
-        </div>
-        <div class="detail-grid">
-          <div>
-            <span>URL</span>
-            <strong>{{ config?.config?.ha?.url || 'not configured' }}</strong>
-          </div>
-          <div>
-            <span>Runtime</span>
-            <strong>{{ haStatus }}</strong>
-          </div>
-          <div>
-            <span>Mapped entities</span>
-            <strong>{{ config?.config?.mappings?.length ?? 0 }}</strong>
-          </div>
-        </div>
-        </v-card-text>
-      </v-card>
-      </v-col>
+    <v-alert v-if="h2StatusError" :title="t('connections.errors.status')" :text="h2StatusError" type="error" variant="tonal" role="alert">
+      <template #append>
+        <v-btn variant="text" :loading="h2StatusLoading" :disabled="h2StatusLoading" @click="$emit('refreshH2Status')">
+          {{ t('connections.actions.retry') }}
+        </v-btn>
+      </template>
+    </v-alert>
+    <v-alert v-if="h2RestartError" :title="t('connections.errors.h2Restart')" :text="h2RestartError" type="error" variant="tonal" role="alert" />
+    <v-alert v-if="zigbeePairError" :title="t('connections.errors.pairing')" :text="zigbeePairError" type="error" variant="tonal" role="alert" />
+    <v-alert v-if="zigbeeNetworkActionError" :title="t('connections.errors.networkAction')" :text="zigbeeNetworkActionError" type="error" variant="tonal" role="alert" />
 
-      <v-col cols="12" md="6">
-      <v-card class="panel-card">
-        <v-card-item>
-          <v-card-title>Zigbee</v-card-title>
-        </v-card-item>
-        <v-card-text>
-        <div class="mode-status-row">
-          <v-chip size="small" :color="toneColor(zigbeeRuntimeTone)">{{ zigbeeRuntimeLabel }}</v-chip>
-          <v-chip size="small" :color="toneColor(zigbeeRoutingTone)">{{ zigbeeRoutingLabel }}</v-chip>
-          <v-chip size="small" :color="toneColor(zigbeeStatusTone)">{{ zigbeeStatus }}</v-chip>
-        </div>
+    <v-skeleton-loader v-if="h2StatusLoading && !h2Status" type="list-item-avatar-two-line@2" :aria-label="t('connections.h2.loading')" />
+    <v-card v-else>
+      <v-card-item>
+        <v-card-title>{{ t('connections.status.title') }}</v-card-title>
+      </v-card-item>
+      <BridgeStatusList :items="connectionStatusItems" :aria-label="t('connections.status.title')" />
+    </v-card>
 
-        <div class="action-panel">
-          <div>
-            <span class="section-label">Recommended action</span>
-            <strong>{{ zigbeeActionTitle }}</strong>
-            <p>{{ zigbeeActionDetail }}</p>
-          </div>
-          <v-btn
-            v-if="primaryZigbeeAction"
-            :variant="actionButtonVariant(primaryZigbeeAction)"
-            :color="actionButtonColor(primaryZigbeeAction)"
-            :disabled="primaryZigbeeAction.disabled"
-            :loading="primaryZigbeeAction.loading"
-            @click="runZigbeeAction(primaryZigbeeAction)"
-          >
-            <template #prepend>
-              <component :is="primaryZigbeeAction.icon" :size="17" />
+    <v-card>
+      <v-card-item>
+        <template #prepend>
+          <v-avatar :color="toneColor(h2Zigbee.joined ? 'success' : 'warning')" variant="tonal" size="48">
+            <Radio :size="24" />
+          </v-avatar>
+        </template>
+        <div class="text-overline">{{ t('connections.recommended.label') }}</div>
+        <v-card-title>{{ zigbeeActionTitle }}</v-card-title>
+        <v-card-subtitle>{{ zigbeeActionDetail }}</v-card-subtitle>
+        <template #append>
+          <v-menu v-if="h2Zigbee.joined">
+            <template #activator="{ props: menuProps }">
+              <v-btn
+                v-bind="menuProps"
+                icon
+                variant="text"
+                :aria-label="t('connections.actions.more')"
+                :title="t('connections.actions.more')"
+              >
+                <EllipsisVertical :size="20" />
+              </v-btn>
             </template>
-            {{ primaryZigbeeAction.label }}
-          </v-btn>
-        </div>
+            <v-list>
+              <v-list-item
+                :title="t('connections.actions.disconnect')"
+                :subtitle="t('connections.actions.disconnectDetail')"
+                :disabled="!canDisconnectZigbeeNetwork"
+                @click="disconnectDialogOpen = true"
+              >
+                <template #prepend>
+                  <Unplug :size="18" />
+                </template>
+              </v-list-item>
+            </v-list>
+          </v-menu>
+        </template>
+      </v-card-item>
+      <v-card-actions class="px-4 pb-4">
+        <v-spacer />
+        <v-btn
+          color="primary"
+          variant="flat"
+          :disabled="primaryZigbeeAction.disabled"
+          :loading="primaryZigbeeAction.loading"
+          @click="runPrimaryZigbeeAction"
+        >
+          <template #prepend>
+            <component :is="primaryZigbeeAction.icon" :size="17" />
+          </template>
+          {{ primaryZigbeeAction.label }}
+        </v-btn>
+      </v-card-actions>
+    </v-card>
 
-        <div class="button-row secondary-action-row" aria-label="Secondary Zigbee actions">
-          <v-btn
-            v-for="action in secondaryZigbeeActions"
-            :key="action.id"
-            :variant="actionButtonVariant(action)"
-            :color="actionButtonColor(action)"
-            size="small"
-            :disabled="action.disabled"
-            :loading="action.loading"
-            :title="action.detail"
-            @click="runZigbeeAction(action)"
-          >
-            <template #prepend>
-              <component :is="action.icon" :size="16" />
-            </template>
-            {{ action.label }}
-          </v-btn>
-        </div>
+    <v-expansion-panels v-if="advancedMode" v-model="advancedPanels" variant="accordion">
+      <v-expansion-panel value="transport">
+        <v-expansion-panel-title>{{ t('connections.transport.title') }}</v-expansion-panel-title>
+        <v-expansion-panel-text>
+          <v-form @submit.prevent="saveTransport">
+            <v-select
+              v-model="selectedTransport"
+              :label="t('connections.transport.field')"
+              :items="transportOptions"
+              :hint="selectedTransportDescriptor.description"
+              persistent-hint
+              :disabled="saving"
+            />
 
-        <v-alert v-if="h2Zigbee.restartRequired" text="Endpoint stack was updated. Restart H2 to rebuild Zigbee endpoints before pairing." type="warning" />
-        <v-alert v-if="h2RestartError" title="H2 restart failed" :text="h2RestartError" type="error" role="alert" />
-        <v-alert v-if="zigbeePairError" title="Zigbee pairing failed" :text="zigbeePairError" type="error" role="alert" />
-        <v-alert v-if="h2ZigbeeScanError" title="Zigbee scan failed" :text="h2ZigbeeScanError" type="error" role="alert" />
-        <v-alert v-if="zigbeeNetworkActionError" title="Zigbee network action failed" :text="zigbeeNetworkActionError" type="error" role="alert" />
-        <div class="detail-grid">
-          <div>
-            <span>Role</span>
-            <strong>{{ zigbeeRoleLabel }}</strong>
-          </div>
-          <div>
-            <span>Stack</span>
-            <strong>{{ zigbeeRuntimeLabel }}</strong>
-          </div>
-          <div>
-            <span>Synced to H2</span>
-            <strong>{{ h2EndpointConfig.count ?? 0 }}</strong>
-          </div>
-          <div>
-            <span>Active endpoint</span>
-            <strong>{{ zigbeeActiveEndpointLabel }}</strong>
-          </div>
-          <div>
-            <span>Commands</span>
-            <strong>{{ zigbeeCommandsReceivedLabel }}</strong>
-          </div>
-          <div>
-            <span>Pair window</span>
-            <strong>{{ zigbeePairingWindowLabel }}</strong>
-          </div>
-          <div>
-            <span>Pair state</span>
-            <strong>{{ zigbeePairingRemainingLabel }}</strong>
-          </div>
-          <div>
-            <span>Factory new</span>
-            <strong>{{ zigbeeFactoryNewLabel }}</strong>
-          </div>
-          <div>
-            <span>Network</span>
-            <strong>{{ zigbeeNetworkLabel }}</strong>
-          </div>
-          <div>
-            <span>Last signal</span>
-            <strong>{{ zigbeeLastSignalLabel }}</strong>
-          </div>
-          <div>
-            <span>Last event</span>
-            <strong>{{ zigbeeLastEventLabel }}</strong>
-          </div>
-          <div>
-            <span>H2 link</span>
-            <strong>{{ zigbeeStatus }}</strong>
-          </div>
-          <div>
-            <span>Scan</span>
-            <strong>{{ h2ZigbeeScanStatusLabel }}</strong>
-          </div>
-          <div>
-            <span>Scan networks</span>
-            <strong>{{ h2ZigbeeScanNetworksLabel }}</strong>
-          </div>
-          <div>
-            <span>Scan event</span>
-            <strong>{{ h2ZigbeeScanEventLabel }}</strong>
-          </div>
-        </div>
-        <div v-if="h2ZigbeeScanNetworks.length > 0" class="zigbee-scan-list" aria-label="Zigbee scan networks">
-          <article
-            v-for="network in h2ZigbeeScanNetworks"
-            :key="`${network.extendedPanId || network.panIdHex}-${network.channel}`"
-            class="zigbee-scan-row"
-          >
-            <div class="zigbee-scan-row__main">
-              <div>
-                <strong>{{ network.panIdHex || formatHex16(network.panId) }}</strong>
-                <span>{{ network.extendedPanId || '-' }}</span>
-              </div>
-              <v-chip size="small" color="secondary">{{ `ch ${network.channel ?? '-'}` }}</v-chip>
+            <v-table class="mt-4" density="compact">
+              <tbody>
+                <tr v-for="item in transportDetailItems" :key="item.label">
+                  <th scope="row">{{ item.label }}</th>
+                  <td>{{ item.value }}</td>
+                </tr>
+              </tbody>
+            </v-table>
+
+            <div class="d-flex flex-wrap ga-2 mt-4">
+              <v-chip :color="toneColor(restartPending || isDirty ? 'warning' : 'success')" size="small" variant="tonal">
+                {{ restartPending ? t('connections.transport.restartPending') : isDirty ? t('connections.transport.unsaved') : t('connections.transport.activeStatus') }}
+              </v-chip>
+              <v-chip :color="toneColor(flashSupported ? 'success' : 'warning')" size="small" variant="tonal">
+                {{ flashSupported ? t('connections.transport.flasherReady') : t('connections.transport.flasherUnavailable') }}
+              </v-chip>
             </div>
-            <dl class="zigbee-scan-meta">
-              <div>
-                <dt>Permit</dt>
-                <dd>{{ boolLabel(network.permitJoining) }}</dd>
-              </div>
-              <div>
-                <dt>Router capacity</dt>
-                <dd>{{ boolLabel(network.routerCapacity) }}</dd>
-              </div>
-              <div>
-                <dt>End device capacity</dt>
-                <dd>{{ boolLabel(network.endDeviceCapacity) }}</dd>
-              </div>
-            </dl>
-          </article>
-        </div>
-        </v-card-text>
-      </v-card>
-      </v-col>
 
-      <v-col cols="12" md="6">
-      <v-card class="panel-card">
-        <v-card-item>
-          <v-card-title>H2 Transport</v-card-title>
-          <v-card-subtitle>P4 to H2 runtime link</v-card-subtitle>
-        </v-card-item>
-        <v-card-text>
-        <form class="h2-link-form" @submit.prevent="saveTransport">
-          <v-btn-toggle v-model="selectedTransport" class="mode-options" mandatory divided aria-label="H2 connection transport">
+            <v-alert v-if="saveError" class="mt-4" :title="t('connections.errors.save')" :text="saveError" type="error" variant="tonal" role="alert" />
+            <v-alert v-if="restartError" class="mt-4" :title="t('connections.errors.p4Restart')" :text="restartError" type="error" variant="tonal" role="alert" />
+            <v-alert v-if="restartPending" class="mt-4" type="warning" variant="tonal" :text="t('connections.transport.restartText')">
+              <template #append>
+                <v-btn variant="text" :loading="restarting" :disabled="restarting" @click="$emit('restart')">
+                  {{ t('connections.actions.restartP4') }}
+                </v-btn>
+              </template>
+            </v-alert>
+
+            <div class="d-flex flex-wrap justify-end ga-2 mt-4">
+              <v-btn variant="text" :disabled="!isDirty || saving" @click="discardChanges">
+                <template #prepend><Undo2 :size="17" /></template>
+                {{ t('connections.actions.discard') }}
+              </v-btn>
+              <v-btn type="submit" color="primary" variant="flat" :disabled="!isDirty || saving" :loading="saving">
+                <template #prepend><Save :size="17" /></template>
+                {{ t('connections.actions.save') }}
+              </v-btn>
+            </div>
+          </v-form>
+        </v-expansion-panel-text>
+      </v-expansion-panel>
+
+      <v-expansion-panel value="zigbee">
+        <v-expansion-panel-title>{{ t('connections.zigbeeDetails.title') }}</v-expansion-panel-title>
+        <v-expansion-panel-text>
+          <div class="d-flex flex-wrap ga-2 mb-4">
             <v-btn
-              v-for="transport in supportedTransports"
-              :key="transport.id"
-              class="mode-option"
-              :value="transport.id"
-              :aria-pressed="selectedTransport === transport.id ? 'true' : 'false'"
+              variant="outlined"
+              :disabled="!canReconnectZigbeeNetwork"
+              :loading="zigbeeNetworkAction === 'rejoin'"
+              @click="$emit('reconnectZigbeeNetwork')"
             >
-              <strong>{{ transport.label }}</strong>
-              <span>{{ transport.description || transport.id }}</span>
+              <template #prepend><RefreshCcw :size="17" /></template>
+              {{ h2Zigbee.joined ? t('connections.actions.reannounce') : t('connections.actions.reconnect') }}
             </v-btn>
-          </v-btn-toggle>
-
-          <div class="h2-detail-grid">
-            <div>
-              <span>Active</span>
-              <strong>{{ activeLabel }}</strong>
-            </div>
-            <div>
-              <span>Stored</span>
-              <strong>{{ currentTransport.label }}</strong>
-            </div>
-            <div>
-              <span>Selected</span>
-              <strong>{{ selectedTransportDescriptor.label }}</strong>
-            </div>
-            <div>
-              <span>P4 USB mode</span>
-              <strong>{{ h2Link?.p4UsbMode ?? selectedTransportDescriptor.p4UsbMode }}</strong>
-            </div>
-            <div>
-              <span>P4 UART pins</span>
-              <strong>{{ uartPinLabel }}</strong>
-            </div>
-            <div>
-              <span>P4 UART baud</span>
-              <strong>{{ uartBaudLabel }}</strong>
-            </div>
-          </div>
-
-          <div class="mode-status-row">
-            <v-chip size="small" :color="toneColor(statusTone)">{{ statusLabel }}</v-chip>
-            <v-chip size="small" color="secondary">{{ h2Link?.usbHostInstalled ? 'USB host installed' : 'USB host off' }}</v-chip>
-            <v-chip size="small" :color="toneColor(flashSupported ? 'success' : 'warning')">
-              {{ flashSupported ? 'flasher ready' : 'flasher pending' }}
-            </v-chip>
-          </div>
-
-          <v-alert v-if="saveError" title="H2 connection save failed" :text="saveError" type="error" role="alert" />
-          <v-alert v-if="restartError" title="P4 restart failed" :text="restartError" type="error" role="alert" />
-
-          <div class="button-row">
-            <v-btn type="submit" color="primary" variant="flat" :disabled="!isDirty || saving" :loading="saving">
-              <template #prepend>
-                <Save :size="18" />
-              </template>
-              Save
-            </v-btn>
-
-            <v-btn variant="text" :disabled="!isDirty || saving" @click="discardChanges">
-              <template #prepend>
-                <Undo2 :size="18" />
-              </template>
-              Discard
-            </v-btn>
-
-            <v-btn variant="outlined" :disabled="restarting" :loading="restarting" @click="$emit('restart')">
-              <template #prepend>
-                <RotateCcw :size="18" />
-              </template>
-              Restart P4
+            <v-btn
+              variant="outlined"
+              :disabled="!canStartH2ZigbeeScan"
+              :loading="h2ZigbeeScanning || h2ZigbeeScanActive"
+              @click="$emit('startH2ZigbeeScan')"
+            >
+              <template #prepend><Search :size="17" /></template>
+              {{ t('connections.actions.scan') }}
             </v-btn>
           </div>
-        </form>
-        </v-card-text>
-      </v-card>
-      </v-col>
 
-      <v-col cols="12" md="6">
-      <v-card class="panel-card">
+          <v-alert v-if="h2ZigbeeScanError" class="mb-4" :title="t('connections.errors.scan')" :text="h2ZigbeeScanError" type="error" variant="tonal" role="alert" />
+          <v-table density="compact">
+            <tbody>
+              <tr v-for="item in zigbeeDetailItems" :key="item.label">
+                <th scope="row">{{ item.label }}</th>
+                <td>{{ item.value }}</td>
+              </tr>
+            </tbody>
+          </v-table>
+
+          <v-table v-if="h2ZigbeeScanNetworks.length > 0" class="mt-4" density="compact">
+            <thead>
+              <tr>
+                <th>{{ t('connections.scan.pan') }}</th>
+                <th>{{ t('connections.scan.extendedPan') }}</th>
+                <th>{{ t('connections.scan.channel') }}</th>
+                <th>{{ t('connections.scan.permit') }}</th>
+                <th>{{ t('connections.scan.capacity') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="network in h2ZigbeeScanNetworks" :key="`${network.extendedPanId || network.panIdHex}-${network.channel}`">
+                <td>{{ network.panIdHex || formatHex16(network.panId) }}</td>
+                <td>{{ network.extendedPanId || '-' }}</td>
+                <td>{{ network.channel ?? '-' }}</td>
+                <td>{{ boolLabel(network.permitJoining) }}</td>
+                <td>{{ boolLabel(network.routerCapacity) }} / {{ boolLabel(network.endDeviceCapacity) }}</td>
+              </tr>
+            </tbody>
+          </v-table>
+        </v-expansion-panel-text>
+      </v-expansion-panel>
+
+      <v-expansion-panel value="runtime">
+        <v-expansion-panel-title>{{ t('connections.h2Details.title') }}</v-expansion-panel-title>
+        <v-expansion-panel-text>
+          <v-alert v-if="!h2Reachable" class="mb-4" type="warning" variant="tonal" :text="h2StatusMessage" />
+          <v-table density="compact">
+            <tbody>
+              <tr v-for="item in h2RuntimeItems" :key="item.label">
+                <th scope="row">{{ item.label }}</th>
+                <td>{{ item.value }}</td>
+              </tr>
+            </tbody>
+          </v-table>
+        </v-expansion-panel-text>
+      </v-expansion-panel>
+    </v-expansion-panels>
+
+    <template v-if="debugMode">
+      <v-card>
         <v-card-item>
-          <v-card-title>H2 Runtime Status</v-card-title>
-          <v-card-subtitle>Live response from the H2 UART agent</v-card-subtitle>
+          <template #prepend>
+            <v-avatar color="secondary" variant="tonal" size="42"><Usb :size="21" /></v-avatar>
+          </template>
+          <v-card-title>{{ t('connections.usb.title') }}</v-card-title>
+          <v-card-subtitle>{{ t('connections.usb.subtitle') }}</v-card-subtitle>
           <template #append>
-          <v-btn variant="outlined" size="small" :disabled="h2StatusLoading" :loading="h2StatusLoading" aria-label="Refresh H2 status" @click="$emit('refreshH2Status')">
-            <template #prepend>
-              <RefreshCw :size="16" :class="{ 'is-spinning': h2StatusLoading }" />
-            </template>
-            Refresh
-          </v-btn>
+            <v-btn icon variant="text" :loading="usbDevicesLoading" :disabled="usbDevicesLoading" :aria-label="t('connections.usb.refresh')" @click="$emit('refreshUsbDevices')">
+              <RefreshCw :size="18" :class="{ 'is-spinning': usbDevicesLoading }" />
+            </v-btn>
           </template>
         </v-card-item>
         <v-card-text>
-
-        <div class="mode-status-row">
-          <v-chip size="small" :color="toneColor(h2StatusTone)">{{ h2StatusLabel }}</v-chip>
-          <v-chip size="small" :color="toneColor(h2Ota.active ? 'warning' : 'neutral')">{{ h2OtaLabel }}</v-chip>
-        </div>
-
-        <v-alert v-if="h2StatusError" title="H2 status failed" :text="h2StatusError" type="error" role="alert" />
-
-        <div v-else-if="h2StatusLoading && !h2Status" class="state-block state-block--loading">
-          <v-progress-circular color="primary" indeterminate size="22" width="3" aria-hidden="true" />
-          <div>
-            <strong>Loading H2 status</strong>
-            <p>Waiting for the H2 runtime response.</p>
-          </div>
-        </div>
-
-        <div v-else-if="!h2Reachable" class="state-block state-block--empty">
-          <div>
-            <strong>{{ h2StatusMessage }}</strong>
-            <p>{{ h2Link?.uart?.installed ? 'No runtime info frame received.' : 'P4 UART runtime is not active.' }}</p>
-          </div>
-        </div>
-
-        <div v-else class="h2-detail-grid">
-          <div>
-            <span>Firmware</span>
-            <strong>{{ h2Firmware.name || '-' }}</strong>
-          </div>
-          <div>
-            <span>Version</span>
-            <strong>{{ h2Firmware.version || '-' }}</strong>
-          </div>
-          <div>
-            <span>Build</span>
-            <strong>{{ h2Firmware.buildTimestamp || '-' }}</strong>
-          </div>
-          <div>
-            <span>IDF</span>
-            <strong>{{ h2Firmware.idf || '-' }}</strong>
-          </div>
-          <div>
-            <span>Uptime</span>
-            <strong>{{ h2UptimeLabel }}</strong>
-          </div>
-          <div>
-            <span>OTA agent</span>
-            <strong>{{ h2Ota.active ? 'writing' : 'ready' }}</strong>
-          </div>
-          <div>
-            <span>Endpoint config</span>
-            <strong>{{ h2EndpointConfig.count ?? 0 }} / rev {{ h2EndpointConfig.revision ?? 0 }}</strong>
-          </div>
-          <div>
-            <span>UART baud</span>
-            <strong>{{ uartBaudLabel }}</strong>
-          </div>
-        </div>
+          <v-alert v-if="usbDevicesError" :title="t('connections.errors.usb')" :text="usbDevicesError" type="error" variant="tonal" role="alert" />
+          <v-empty-state v-else-if="!usbHostInstalled || usbDeviceList.length === 0" :title="t('connections.usb.noDevices')" :text="usbDevicesMessage" />
+          <v-table v-else density="compact">
+            <thead>
+              <tr>
+                <th>{{ t('connections.usb.device') }}</th>
+                <th>VID:PID</th>
+                <th>{{ t('connections.usb.address') }}</th>
+                <th>{{ t('connections.usb.interfaces') }}</th>
+                <th>{{ t('connections.usb.serial') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="device in usbDeviceList" :key="device.address">
+                <td>{{ usbDeviceTitle(device) }}</td>
+                <td>{{ usbVidPid(device) }}</td>
+                <td>{{ device.address ?? '-' }}</td>
+                <td>{{ device.numInterfaces ?? '-' }}</td>
+                <td>{{ device.serialNumber || '-' }}</td>
+              </tr>
+            </tbody>
+          </v-table>
         </v-card-text>
       </v-card>
-      </v-col>
 
-      <v-col v-if="debugMode" cols="12" md="6">
-      <v-card class="panel-card">
-        <v-card-item>
-          <v-card-title>P4 USB Devices</v-card-title>
-          <v-card-subtitle>Devices enumerated by the P4 USB host</v-card-subtitle>
-          <template #append>
-          <v-btn variant="outlined" size="small" :disabled="usbDevicesLoading" :loading="usbDevicesLoading" aria-label="Refresh USB devices" @click="$emit('refreshUsbDevices')">
-            <template #prepend>
-              <RefreshCw :size="16" :class="{ 'is-spinning': usbDevicesLoading }" />
-            </template>
-            Refresh
+      <v-row>
+        <v-col cols="12" md="6">
+          <v-card>
+            <v-card-item><v-card-title>{{ t('connections.debug.rawLink') }}</v-card-title></v-card-item>
+            <v-card-text><JsonBlock :value="h2Link" :empty-text="t('connections.debug.noLink')" /></v-card-text>
+          </v-card>
+        </v-col>
+        <v-col cols="12" md="6">
+          <v-card>
+            <v-card-item><v-card-title>{{ t('connections.debug.rawRuntime') }}</v-card-title></v-card-item>
+            <v-card-text><JsonBlock :value="h2Status" :empty-text="t('connections.debug.noRuntime')" /></v-card-text>
+          </v-card>
+        </v-col>
+      </v-row>
+    </template>
+
+    <v-dialog v-model="disconnectDialogOpen" max-width="520" aria-labelledby="zigbee-disconnect-title">
+      <v-card>
+        <v-card-title id="zigbee-disconnect-title">{{ t('connections.disconnect.title') }}</v-card-title>
+        <v-card-text>{{ t('connections.disconnect.text') }}</v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="disconnectDialogOpen = false">{{ t('connections.actions.cancel') }}</v-btn>
+          <v-btn color="error" variant="flat" :loading="zigbeeNetworkAction === 'leave'" @click="confirmDisconnect">
+            {{ t('connections.actions.disconnect') }}
           </v-btn>
-          </template>
-        </v-card-item>
-        <v-card-text>
-
-        <div class="mode-status-row">
-          <v-chip size="small" :color="toneColor(usbHostTone)">{{ usbHostLabel }}</v-chip>
-          <v-chip size="small" color="secondary">{{ usbDeviceCountLabel }}</v-chip>
-          <v-chip size="small" color="secondary">{{ usbClientCountLabel }}</v-chip>
-        </div>
-
-        <v-alert v-if="usbDevicesError" title="USB device scan failed" :text="usbDevicesError" type="error" role="alert" />
-
-        <div v-else-if="usbDevicesLoading && !usbDevices" class="state-block state-block--loading">
-          <v-progress-circular color="primary" indeterminate size="22" width="3" aria-hidden="true" />
-          <div>
-            <strong>Loading USB devices</strong>
-            <p>Waiting for the P4 USB host state.</p>
-          </div>
-        </div>
-
-        <div v-else-if="!usbHostInstalled" class="state-block state-block--empty">
-          <div>
-            <strong>USB host is not active</strong>
-            <p>{{ usbDevicesMessage }}</p>
-          </div>
-        </div>
-
-        <div v-else-if="usbDeviceList.length === 0" class="state-block state-block--empty">
-          <div>
-            <strong>No USB devices detected</strong>
-            <p>Check H2 power, D+/D- wiring, and the P4 USB OTG header.</p>
-          </div>
-        </div>
-
-        <div v-else class="usb-device-list">
-          <article v-for="device in usbDeviceList" :key="device.address" class="usb-device-row">
-            <div class="usb-device-row__main">
-              <div>
-                <strong>{{ usbDeviceTitle(device) }}</strong>
-                <span>{{ usbVidPid(device) }}</span>
-              </div>
-              <v-chip size="small" color="secondary">{{ device.speed || 'unknown' }}</v-chip>
-            </div>
-
-            <dl class="usb-device-meta">
-              <div>
-                <dt>Address</dt>
-                <dd>{{ device.address ?? '-' }}</dd>
-              </div>
-              <div>
-                <dt>Interfaces</dt>
-                <dd>{{ device.numInterfaces ?? '-' }}</dd>
-              </div>
-              <div>
-                <dt>Class</dt>
-                <dd>{{ usbClassLabel(device) }}</dd>
-              </div>
-              <div>
-                <dt>Serial</dt>
-                <dd>{{ device.serialNumber || '-' }}</dd>
-              </div>
-            </dl>
-
-            <p v-if="device.openError" class="usb-device-error">{{ device.openError }}</p>
-          </article>
-        </div>
-        </v-card-text>
+        </v-card-actions>
       </v-card>
-      </v-col>
-
-      <v-col v-if="debugMode" cols="12" md="6">
-      <v-card class="panel-card">
-        <v-card-item>
-          <v-card-title>Raw H2 Link State</v-card-title>
-        </v-card-item>
-        <v-card-text>
-          <JsonBlock :value="h2Link" empty-text="No H2 link data" />
-        </v-card-text>
-      </v-card>
-      </v-col>
-
-      <v-col v-if="debugMode" cols="12" md="6">
-      <v-card class="panel-card">
-        <v-card-item>
-          <v-card-title>Raw H2 Runtime State</v-card-title>
-        </v-card-item>
-        <v-card-text>
-          <JsonBlock :value="h2Status" empty-text="No H2 runtime data" />
-        </v-card-text>
-      </v-card>
-      </v-col>
-    </v-row>
+    </v-dialog>
   </div>
 </template>

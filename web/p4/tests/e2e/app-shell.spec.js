@@ -339,6 +339,10 @@ test('existing mappings remain manageable when Home Assistant entity loading fai
 })
 
 test('editable forms provide a local discard action', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('zigbee-mirror-ui-mode', 'advanced')
+  })
+
   await page.goto('/#setup')
   const deviceName = page.getByLabel('Device name')
   await deviceName.fill('Temporary bridge')
@@ -358,9 +362,12 @@ test('editable forms provide a local discard action', async ({ page }, testInfo)
     await page.getByRole('button', { name: 'Open menu' }).click()
   }
   await page.locator('.navigation-menu').getByRole('option', { name: 'H2 + Zigbee' }).click()
-  await page.getByRole('button', { name: /Wiring \/ UART \+ GPIO/ }).click()
+  await page.getByRole('button', { name: 'H2 transport' }).click()
+  const h2Transport = page.getByRole('combobox', { name: 'P4 to H2 transport' })
+  await h2Transport.locator('..').click()
+  await page.getByRole('option', { name: /Wiring \/ UART/ }).click()
   await page.getByRole('button', { name: 'Discard' }).click()
-  await expect(page.getByRole('button', { name: /USB-C \/ USB Serial-JTAG/ })).toHaveAttribute('aria-pressed', 'true')
+  await expect(h2Transport).toHaveValue('USB-C / USB Serial-JTAG')
 })
 
 test('successful operations use the shared snackbar', async ({ page }) => {
@@ -658,6 +665,126 @@ test('advanced mode exposes a confirmed upgrade fallback', async ({ page }) => {
   await expect(dialog).toBeVisible()
   await expect(dialog.getByText('This bypasses the H2 and Zigbee checks.')).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Mark setup as complete' })).toBeVisible()
+})
+
+test('H2 and Zigbee standard mode focuses on one recommended action', async ({ page }) => {
+  await page.goto('/#connections')
+
+  await expect(page.getByRole('heading', { name: 'H2 + Zigbee' })).toBeVisible()
+  await expect(page.getByLabel('H2 radio: Online')).toBeVisible()
+  await expect(page.getByLabel('Zigbee: Connected')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Reannounce', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'H2 transport' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Scan networks' })).toHaveCount(0)
+})
+
+test('H2 and Zigbee advanced mode discloses transport and diagnostics', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('zigbee-mirror-ui-mode', 'advanced')
+  })
+
+  await page.goto('/#connections')
+
+  await expect(page.getByRole('button', { name: 'H2 transport' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Zigbee diagnostics' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'H2 runtime details' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Scan networks' })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Zigbee diagnostics' }).click()
+  await expect(page.getByRole('button', { name: 'Scan networks' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'H2 transport' }).click()
+  await expect(page.getByLabel('P4 to H2 transport')).toHaveValue('USB-C / USB Serial-JTAG')
+})
+
+test('disconnecting Zigbee requires confirmation before sending leave', async ({ page }) => {
+  let leaveRequests = 0
+  await page.route('**/api/zigbee?action=leave', async (route) => {
+    leaveRequests += 1
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true, message: 'Zigbee disconnected.' }),
+    })
+  })
+
+  await page.goto('/#connections')
+  await page.getByRole('button', { name: 'More Zigbee actions' }).click()
+  await page.getByText('Disconnect', { exact: true }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'Disconnect from Zigbee?' })
+  await expect(dialog).toBeVisible()
+  expect(leaveRequests).toBe(0)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  expect(leaveRequests).toBe(0)
+
+  await page.getByRole('button', { name: 'More Zigbee actions' }).click()
+  await page.getByText('Disconnect', { exact: true }).click()
+  await page.getByRole('dialog', { name: 'Disconnect from Zigbee?' }).getByRole('button', { name: 'Disconnect' }).click()
+  await expect.poll(() => leaveRequests).toBe(1)
+})
+
+test('recommended pairing action keeps the existing Zigbee API contract', async ({ page }) => {
+  let pairRequests = 0
+  await page.route('**/api/h2/status', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ...apiPayloads['/api/h2/status'],
+        zigbee: {
+          ...apiPayloads['/api/h2/status'].zigbee,
+          joined: false,
+          pairingRequested: pairRequests > 0,
+        },
+      }),
+    })
+  })
+  await page.route('**/api/zigbee?action=pair', async (route) => {
+    pairRequests += 1
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true, message: 'Pairing started.' }),
+    })
+  })
+
+  await page.goto('/#connections')
+
+  const pairButton = page.getByRole('button', { name: 'Pair Zigbee' })
+  await expect(pairButton).toBeEnabled()
+  await pairButton.click()
+  await expect.poll(() => pairRequests).toBe(1)
+  await expect(page.getByText('Pairing is in progress')).toBeVisible()
+})
+
+test('advanced transport save keeps the existing H2 link API contract', async ({ page }) => {
+  let savedTransport = null
+  await page.addInitScript(() => {
+    window.localStorage.setItem('zigbee-mirror-ui-mode', 'advanced')
+  })
+  await page.route('**/api/h2/link-config', async (route) => {
+    if (route.request().method() === 'PUT') {
+      savedTransport = route.request().postDataJSON().transport
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ...apiPayloads['/api/h2/link-config'],
+        transport: savedTransport || apiPayloads['/api/h2/link-config'].transport,
+        requiresRestart: Boolean(savedTransport),
+      }),
+    })
+  })
+
+  await page.goto('/#connections')
+  await page.getByRole('button', { name: 'H2 transport' }).click()
+  await page.getByLabel('P4 to H2 transport').locator('..').click()
+  await page.getByRole('option', { name: /Wiring \/ UART/ }).click()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+
+  await expect.poll(() => savedTransport).toBe('uart_gpio')
 })
 
 test('devices keep technical details and control in a secondary expansion', async ({ page }) => {

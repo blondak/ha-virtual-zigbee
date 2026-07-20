@@ -628,13 +628,6 @@ async function runZigbeeNetworkAction(action, label) {
 }
 
 async function disconnectZigbeeNetwork() {
-  const confirmed = window.confirm(
-    'Disconnect H2 from the current Zigbee network? Reconnecting will require pairing again.',
-  )
-  if (!confirmed) {
-    return
-  }
-
   stopZigbeePairingStatusPolling()
   await runZigbeeNetworkAction('leave', 'Zigbee disconnect')
 }

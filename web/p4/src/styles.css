@@ -49,8 +49,6 @@ dl {
 .action-panel > div,
 .setup-step > div,
 .readiness-item,
-.usb-device-row__main > div,
-.zigbee-scan-row__main > div,
 .selected-file,
 .upload-timing-grid div {
   display: grid;
@@ -64,11 +62,7 @@ dl {
 .summary-tile small,
 .readiness-item > span,
 .detail-grid span,
-.usb-detail-grid span,
-.h2-detail-grid span,
 .setup-step > div span,
-.usb-device-meta dt,
-.zigbee-scan-meta dt,
 .selected-file span,
 .progress-row,
 .upload-timing-grid span {
@@ -79,11 +73,7 @@ dl {
 .section-label,
 .readiness-item > span,
 .detail-grid span,
-.usb-detail-grid span,
-.h2-detail-grid span,
 .setup-step > div span,
-.usb-device-meta dt,
-.zigbee-scan-meta dt,
 .upload-timing-grid span {
   font-size: 0.75rem;
   text-transform: uppercase;
@@ -111,7 +101,6 @@ dl {
 .page-header,
 .page-header__actions,
 .mode-status-row,
-.usb-action-row,
 .button-row,
 .stage-list {
   display: flex;
@@ -186,12 +175,9 @@ dl {
 }
 
 .page-stack,
-.usb-device-list,
-.zigbee-scan-list,
 .setup-timeline,
 .firmware-form,
-.usb-mode-form,
-.h2-link-form {
+.usb-mode-form {
   display: grid;
   gap: 24px;
 }
@@ -204,9 +190,7 @@ dl {
 
 .update-notice,
 .action-panel,
-.setup-step,
-.usb-device-row__main,
-.zigbee-scan-row__main {
+.setup-step {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -218,14 +202,10 @@ dl {
 .summary-tile,
 .state-block,
 .setup-step,
-.usb-device-row,
-.zigbee-scan-row,
 .form-section,
 .selected-file,
 .upload-timing-grid div,
-.detail-grid > div,
-.usb-detail-grid > div,
-.h2-detail-grid > div {
+.detail-grid > div {
   min-width: 0;
   padding: 16px;
 }
@@ -233,8 +213,6 @@ dl {
 .update-notice,
 .readiness-item,
 .setup-step,
-.usb-device-row,
-.zigbee-scan-row,
 .form-section,
 .selected-file,
 .upload-timing-grid div {
@@ -272,72 +250,48 @@ dl {
 .readiness-item,
 .selected-file,
 .upload-timing-grid div,
-.detail-grid > div,
-.usb-detail-grid > div,
-.h2-detail-grid > div {
+.detail-grid > div {
   gap: 4px;
 }
 
 .workflow-grid,
 .readiness-grid,
-.detail-grid,
-.usb-detail-grid,
-.h2-detail-grid {
+.detail-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0;
 }
 
-.detail-grid,
-.usb-detail-grid,
-.h2-detail-grid {
+.detail-grid {
   overflow: hidden;
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   border-radius: var(--app-card-radius);
   background: rgb(var(--v-theme-surface));
 }
 
-.detail-grid > div,
-.usb-detail-grid > div,
-.h2-detail-grid > div {
+.detail-grid > div {
   display: grid;
   gap: 6px;
   border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
 }
 
-.detail-grid > div:nth-child(-n + 3),
-.usb-detail-grid > div:nth-child(-n + 3),
-.h2-detail-grid > div:nth-child(-n + 3) {
+.detail-grid > div:nth-child(-n + 3) {
   border-top: 0;
 }
 
-.detail-grid > div:not(:nth-child(3n + 1)),
-.usb-detail-grid > div:not(:nth-child(3n + 1)),
-.h2-detail-grid > div:not(:nth-child(3n + 1)) {
+.detail-grid > div:not(:nth-child(3n + 1)) {
   border-left: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
 }
 
-.detail-grid strong,
-.usb-detail-grid strong,
-.h2-detail-grid strong {
+.detail-grid strong {
   overflow-wrap: anywhere;
   line-height: 1.35;
 }
 
 .content-grid,
-.firmware-layout,
-.connections-grid,
-.diagnostics-grid {
+.firmware-layout {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  align-items: start;
-}
-
-.usb-layout,
-.h2-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(320px, 0.9fr);
   gap: 16px;
   align-items: start;
 }
@@ -372,7 +326,6 @@ dl {
 
 .panel-card .v-card-actions,
 .button-row,
-.usb-action-row,
 .mode-status-row,
 .stage-list {
   flex-wrap: wrap;
@@ -388,8 +341,7 @@ dl {
   box-shadow: var(--app-card-shadow);
 }
 
-.state-block--error,
-.usb-device-error {
+.state-block--error {
   color: rgb(var(--v-theme-error));
 }
 
@@ -398,31 +350,6 @@ dl {
   min-height: 32px;
   align-items: center;
   padding-inline: 10px;
-}
-
-.usb-device-row,
-.zigbee-scan-row {
-  display: grid;
-  gap: 12px;
-}
-
-.usb-device-meta {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.zigbee-scan-meta {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.usb-device-meta dd,
-.zigbee-scan-meta dd {
-  min-width: 0;
-  margin: 2px 0 0;
-  overflow-wrap: anywhere;
 }
 
 .mode-options.v-btn-toggle {
@@ -464,8 +391,6 @@ dl {
 }
 
 .selected-file span,
-.usb-device-row__main span,
-.zigbee-scan-row__main span,
 .mode-option span {
   font-size: 0.85rem;
   opacity: var(--v-medium-emphasis-opacity);
@@ -537,11 +462,7 @@ dl {
   .workflow-grid,
   .readiness-grid,
   .content-grid,
-  .firmware-layout,
-  .usb-layout,
-  .h2-layout,
-  .connections-grid,
-  .diagnostics-grid {
+  .firmware-layout {
     grid-template-columns: 1fr;
   }
 
@@ -569,35 +490,25 @@ dl {
   .workflow-grid,
   .readiness-grid,
   .mode-options,
-  .usb-detail-grid,
-  .h2-detail-grid,
   .detail-grid,
-  .form-grid,
-  .usb-device-meta,
-  .zigbee-scan-meta {
+  .form-grid {
     grid-template-columns: 1fr;
   }
 
   .action-panel,
   .setup-step,
-  .usb-device-row__main,
-  .zigbee-scan-row__main,
   .page-header,
   .update-notice {
     display: grid;
     align-items: stretch;
   }
 
-  .detail-grid > div,
-  .usb-detail-grid > div,
-  .h2-detail-grid > div {
+  .detail-grid > div {
     border-left: 0 !important;
     border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   }
 
-  .detail-grid > div:first-child,
-  .usb-detail-grid > div:first-child,
-  .h2-detail-grid > div:first-child {
+  .detail-grid > div:first-child {
     border-top: 0;
   }
 
