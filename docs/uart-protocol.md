@@ -71,6 +71,11 @@ repeated count times:
 The H2 validates endpoint ids and domain/entity consistency before applying a
 new endpoint config.
 
+On the current H2 runtime, control mappings create Zigbee On/Off endpoints:
+`domain=1` (`switch`) is exposed as a mains power outlet and `domain=2`
+(`light`) is exposed as an on/off light. Sensor domains are accepted in the
+stored config but are not registered as active Zigbee endpoints yet.
+
 The H2 replies with a `Status` frame using the same sequence id. Successful
 application uses status code `6` (`EndpointConfigApplied`). Rejected configs use
 an `Error` frame with status code `255` and a human-readable reason.

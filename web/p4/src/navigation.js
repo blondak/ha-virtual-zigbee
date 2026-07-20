@@ -33,7 +33,7 @@ export const navigationItems = [
   },
   {
     id: 'connections',
-    label: 'Connections',
+    label: 'H2 + Zigbee',
     route: '#connections',
     icon: Cable,
   },

@@ -88,6 +88,7 @@ const h2FlashSupported = computed(() => Boolean(props.h2Link?.firmwareFlashSuppo
 const h2FlashTone = computed(() => (h2FlashSupported.value ? 'success' : 'warning'))
 const h2RuntimeTone = computed(() => (h2Reachable.value ? 'success' : 'warning'))
 const debugMode = computed(() => props.uiMode === 'debug')
+const h2TransportRestartPending = computed(() => Boolean(props.h2Link?.requiresRestart))
 const reportedH2UartBaud = computed(() => {
   const baud = props.h2Status?.uart?.activeBaud ?? props.h2Link?.uart?.activeBaud ?? props.h2Link?.uart?.baud
   return Number.isFinite(baud) && baud > 0 ? baud : 0
@@ -185,6 +186,42 @@ const h2UploadTimingItems = computed(() => {
     { label: 'UART', value: h2FlashBaudLabel.value },
   ]
 })
+const h2FlashBlocker = computed(() => {
+  if (!h2FlashSupported.value) {
+    if (h2TransportRestartPending.value) {
+      return 'Restart P4 to apply the selected H2 transport before flashing.'
+    }
+    return 'Select a transport that supports H2 firmware flashing in Connections.'
+  }
+  if (!props.h2FirmwareFile) {
+    return 'Select an ESP32-H2 application image before flashing.'
+  }
+  if (props.h2Uploading) {
+    return 'H2 firmware upload is already running.'
+  }
+  if (!h2Reachable.value) {
+    return 'H2 runtime is offline; flashing can still work if BOOT/RESET wiring is available.'
+  }
+  return ''
+})
+const canUploadH2Firmware = computed(() => Boolean(props.h2FirmwareFile) && h2FlashSupported.value && !props.h2Uploading)
+const h2FlashReadinessItems = computed(() => [
+  {
+    label: 'Transport',
+    value: props.h2Link?.transport || '-',
+    tone: h2FlashSupported.value ? 'success' : 'warning',
+  },
+  {
+    label: 'H2 runtime',
+    value: h2Reachable.value ? 'online' : 'offline',
+    tone: h2Reachable.value ? 'success' : 'warning',
+  },
+  {
+    label: 'Image',
+    value: props.h2FirmwareFile ? formatBytes(props.h2FirmwareFile.size) : 'not selected',
+    tone: props.h2FirmwareFile ? 'success' : 'neutral',
+  },
+])
 
 watch(
   () => props.h2Uploading,
@@ -391,6 +428,22 @@ function formatBytesPerSecond(value) {
             <StatusBadge :label="h2Reachable ? 'H2 online' : 'H2 offline'" :tone="h2RuntimeTone" />
           </div>
 
+          <div class="action-panel action-panel--compact">
+            <div>
+              <span class="section-label">Flash readiness</span>
+              <strong>{{ h2FlashSupported ? 'H2 flasher configured' : 'H2 flasher not ready' }}</strong>
+              <p>{{ h2FlashBlocker || 'Ready to upload the selected H2 application image.' }}</p>
+            </div>
+          </div>
+
+          <div class="readiness-grid" aria-label="H2 flash readiness">
+            <div v-for="item in h2FlashReadinessItems" :key="item.label">
+              <span>{{ item.label }}</span>
+              <strong>{{ item.value }}</strong>
+              <StatusBadge :label="item.tone === 'success' ? 'ready' : item.tone" :tone="item.tone" />
+            </div>
+          </div>
+
           <label class="form-field">
             <span>H2 app image</span>
             <input
@@ -421,8 +474,9 @@ function formatBytesPerSecond(value) {
           <BaseButton
             variant="primary"
             type="submit"
-            :disabled="!h2FirmwareFile || h2Uploading || !h2FlashSupported"
+            :disabled="!canUploadH2Firmware"
             :loading="h2Uploading"
+            :title="h2FlashBlocker || undefined"
             block
           >
             <template #icon>

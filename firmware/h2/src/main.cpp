@@ -423,16 +423,17 @@ std::vector<zigbee_mirror::Mapping> endpoint_config_snapshot()
     return {};
 }
 
-std::vector<zigbee_mirror::Mapping> switch_endpoint_mappings(const std::vector<zigbee_mirror::Mapping> &mappings)
+std::vector<zigbee_mirror::Mapping> onoff_endpoint_mappings(const std::vector<zigbee_mirror::Mapping> &mappings)
 {
-    std::vector<zigbee_mirror::Mapping> switches;
-    switches.reserve(mappings.size());
+    std::vector<zigbee_mirror::Mapping> endpoints;
+    endpoints.reserve(mappings.size());
     for (const zigbee_mirror::Mapping &mapping : mappings) {
-        if (mapping.domain == zigbee_mirror::EntityDomain::Switch) {
-            switches.push_back(mapping);
+        if (mapping.domain == zigbee_mirror::EntityDomain::Switch ||
+            mapping.domain == zigbee_mirror::EntityDomain::Light) {
+            endpoints.push_back(mapping);
         }
     }
-    return switches;
+    return endpoints;
 }
 
 bool zigbee_endpoint_is_active(uint8_t endpoint_id)
@@ -2213,6 +2214,23 @@ esp_err_t add_mains_power_outlet_endpoint(esp_zb_ep_list_t *ep_list,
     return esp_zb_ep_list_add_ep(ep_list, cluster_list, endpoint_config);
 }
 
+esp_err_t add_on_off_light_endpoint(esp_zb_ep_list_t *ep_list,
+                                    esp_zb_on_off_light_cfg_t *light_config,
+                                    uint8_t endpoint_id)
+{
+    esp_zb_cluster_list_t *cluster_list = esp_zb_on_off_light_clusters_create(light_config);
+    if (cluster_list == nullptr) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    esp_zb_endpoint_config_t endpoint_config = {};
+    endpoint_config.endpoint = endpoint_id;
+    endpoint_config.app_profile_id = ESP_ZB_AF_HA_PROFILE_ID;
+    endpoint_config.app_device_id = ESP_ZB_HA_ON_OFF_LIGHT_DEVICE_ID;
+    endpoint_config.app_device_version = 0;
+    return esp_zb_ep_list_add_ep(ep_list, cluster_list, endpoint_config);
+}
+
 esp_zb_zcl_attr_location_info_t zigbee_onoff_attr_location(uint8_t endpoint_id)
 {
     esp_zb_zcl_attr_location_info_t attr_info = {};
@@ -2497,22 +2515,22 @@ esp_err_t zigbee_action_handler(esp_zb_core_action_callback_id_t callback_id, co
     }
 }
 
-bool wait_for_switch_mappings(std::vector<zigbee_mirror::Mapping> *mappings)
+bool wait_for_onoff_mappings(std::vector<zigbee_mirror::Mapping> *mappings)
 {
     bool logged_waiting = false;
     while (true) {
         std::vector<zigbee_mirror::Mapping> snapshot = endpoint_config_snapshot();
-        std::vector<zigbee_mirror::Mapping> switches = switch_endpoint_mappings(snapshot);
-        if (!switches.empty()) {
+        std::vector<zigbee_mirror::Mapping> endpoints = onoff_endpoint_mappings(snapshot);
+        if (!endpoints.empty()) {
             if (mappings != nullptr) {
-                *mappings = std::move(switches);
+                *mappings = std::move(endpoints);
             }
             return true;
         }
 
         g_zigbee_waiting_for_config = true;
         if (!logged_waiting) {
-            ESP_LOGI(kTag, "Zigbee stack waiting for switch mappings from P4");
+            ESP_LOGI(kTag, "Zigbee stack waiting for switch/light mappings from P4");
             logged_waiting = true;
         }
         vTaskDelay(pdMS_TO_TICKS(ZM_H2_ZIGBEE_ENDPOINT_WAIT_MS));
@@ -2523,9 +2541,9 @@ void zigbee_task(void *arg)
 {
     (void)arg;
 
-    std::vector<zigbee_mirror::Mapping> switch_mappings;
-    if (!wait_for_switch_mappings(&switch_mappings)) {
-        ESP_LOGE(kTag, "Zigbee stack failed to find switch mappings");
+    std::vector<zigbee_mirror::Mapping> onoff_mappings;
+    if (!wait_for_onoff_mappings(&onoff_mappings)) {
+        ESP_LOGE(kTag, "Zigbee stack failed to find switch/light mappings");
         g_zigbee_task_started = false;
         vTaskDelete(nullptr);
         return;
@@ -2533,29 +2551,39 @@ void zigbee_task(void *arg)
     g_zigbee_waiting_for_config = false;
 
     ESP_LOGI(kTag,
-             "starting Zigbee router mains outlet endpoints: count=%u first_endpoint=%u max_children=%u",
-             static_cast<unsigned>(switch_mappings.size()),
-             static_cast<unsigned>(switch_mappings[0].endpoint_id),
+             "starting Zigbee router OnOff endpoints: count=%u first_endpoint=%u max_children=%u",
+             static_cast<unsigned>(onoff_mappings.size()),
+             static_cast<unsigned>(onoff_mappings[0].endpoint_id),
              static_cast<unsigned>(kZigbeeRouterMaxChildren));
 
     esp_zb_cfg_t network_config = zigbee_router_config();
     esp_zb_init(&network_config);
 
     esp_zb_mains_power_outlet_cfg_t outlet_config = ESP_ZB_DEFAULT_MAINS_POWER_OUTLET_CONFIG();
+    esp_zb_on_off_light_cfg_t light_config = ESP_ZB_DEFAULT_ON_OFF_LIGHT_CONFIG();
     esp_zb_ep_list_t *endpoint_list = esp_zb_ep_list_create();
     if (endpoint_list == nullptr) {
-        ESP_LOGE(kTag, "failed to create Zigbee mains outlet endpoint list");
+        ESP_LOGE(kTag, "failed to create Zigbee endpoint list");
         g_zigbee_task_started = false;
         vTaskDelete(nullptr);
         return;
     }
 
-    for (const zigbee_mirror::Mapping &mapping : switch_mappings) {
-        const esp_err_t endpoint_err =
-            add_mains_power_outlet_endpoint(endpoint_list, &outlet_config, mapping.endpoint_id);
+    for (const zigbee_mirror::Mapping &mapping : onoff_mappings) {
+        const char *zigbee_device = "unknown";
+        esp_err_t endpoint_err = ESP_ERR_INVALID_ARG;
+        if (mapping.domain == zigbee_mirror::EntityDomain::Light) {
+            zigbee_device = "on/off light";
+            endpoint_err = add_on_off_light_endpoint(endpoint_list, &light_config, mapping.endpoint_id);
+        } else {
+            zigbee_device = "mains power outlet";
+            endpoint_err = add_mains_power_outlet_endpoint(endpoint_list, &outlet_config, mapping.endpoint_id);
+        }
+
         if (endpoint_err != ESP_OK) {
             ESP_LOGE(kTag,
-                     "failed to create Zigbee mains outlet endpoint: endpoint=%u err=%s",
+                     "failed to create Zigbee %s endpoint: endpoint=%u err=%s",
+                     zigbee_device,
                      static_cast<unsigned>(mapping.endpoint_id),
                      esp_err_to_name(endpoint_err));
             g_zigbee_task_started = false;
@@ -2572,7 +2600,8 @@ void zigbee_task(void *arg)
         }
 
         ESP_LOGI(kTag,
-                 "Zigbee mains outlet endpoint prepared: endpoint=%u name=%s entity=%s",
+                 "Zigbee %s endpoint prepared: endpoint=%u name=%s entity=%s",
+                 zigbee_device,
                  static_cast<unsigned>(mapping.endpoint_id),
                  mapping.name.c_str(),
                  mapping.entity_id.c_str());
@@ -2589,7 +2618,7 @@ void zigbee_task(void *arg)
     esp_zb_set_primary_network_channel_set(ESP_ZB_TRANSCEIVER_ALL_CHANNELS_MASK);
     esp_zb_bdb_set_scan_duration(kZigbeeBdbScanDuration);
 
-    set_zigbee_active_endpoints(switch_mappings);
+    set_zigbee_active_endpoints(onoff_mappings);
     ESP_ERROR_CHECK(esp_zb_start(false));
     g_zigbee_started = true;
     ESP_LOGI(kTag,

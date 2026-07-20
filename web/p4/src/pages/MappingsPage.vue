@@ -55,9 +55,32 @@ const rows = ref([])
 const entityPickerOpenIndex = ref(-1)
 const entitySearchText = ref({})
 
+const domainDescriptors = {
+  switch: {
+    label: 'Switch',
+    zigbee: 'Zigbee outlet',
+    detail: 'Use for switch.* entities that should look like controllable outlets.',
+  },
+  light: {
+    label: 'Light',
+    zigbee: 'Zigbee on/off light',
+    detail: 'Use for light.* entities. The current H2 runtime mirrors on/off only.',
+  },
+  sensor: {
+    label: 'Sensor',
+    zigbee: 'Zigbee sensor',
+    detail: 'Stored in the plan; active Zigbee sensor endpoints are not enabled yet.',
+  },
+  binary_sensor: {
+    label: 'Binary sensor',
+    zigbee: 'Zigbee binary sensor',
+    detail: 'Stored in the plan; active Zigbee binary sensor endpoints are not enabled yet.',
+  },
+}
+
 const mappings = computed(() => props.config?.config?.mappings ?? [])
 const domainCounts = computed(() => {
-  return mappings.value.reduce((counts, mapping) => {
+  return rows.value.reduce((counts, mapping) => {
     const domain = mapping.domain || 'unknown'
     counts[domain] = (counts[domain] ?? 0) + 1
     return counts
@@ -76,6 +99,40 @@ const dirty = computed(() => JSON.stringify(normalizeRows(rows.value)) !== JSON.
 const localValidation = computed(() => validateRows(rows.value))
 const loadedEntityCount = computed(() => {
   return domainOptions.reduce((total, domain) => total + entitiesForDomain(domain).length, 0)
+})
+const workflowItems = computed(() => [
+  {
+    label: '1. Load HA entities',
+    value: props.haEntitiesLoading ? 'Loading' : loadedEntityCount.value > 0 ? `${loadedEntityCount.value} loaded` : 'Manual entry',
+    detail: loadedEntityCount.value > 0
+      ? 'Entity picker can search loaded Home Assistant entities.'
+      : 'Load entities for faster selection, or type entity IDs manually.',
+    tone: loadedEntityCount.value > 0 ? 'success' : 'neutral',
+  },
+  {
+    label: '2. Map endpoints',
+    value: `${rows.value.length} ${rows.value.length === 1 ? 'endpoint' : 'endpoints'}`,
+    detail: 'Domain controls how the endpoint is exposed over Zigbee.',
+    tone: rows.value.length > 0 ? 'success' : 'warning',
+  },
+  {
+    label: '3. Save and sync',
+    value: dirty.value ? 'Unsaved changes' : 'Up to date',
+    detail: localValidation.value || (dirty.value ? 'Save writes the plan to P4 and syncs it to H2.' : 'Stored mappings match the editor.'),
+    tone: localValidation.value || dirty.value ? 'warning' : 'success',
+  },
+])
+const saveDisabledReason = computed(() => {
+  if (props.saving) {
+    return 'Saving mappings'
+  }
+  if (localValidation.value) {
+    return localValidation.value
+  }
+  if (!dirty.value) {
+    return 'No unsaved changes'
+  }
+  return ''
 })
 
 watch(
@@ -101,6 +158,18 @@ function domainFromEntityId(entityId) {
   const dot = String(entityId).indexOf('.')
   const domain = dot > 0 ? String(entityId).slice(0, dot) : 'switch'
   return domainOptions.includes(domain) ? domain : 'switch'
+}
+
+function domainLabel(domain) {
+  return domainDescriptors[domain]?.label ?? domain
+}
+
+function domainZigbeeTarget(domain) {
+  return domainDescriptors[domain]?.zigbee ?? 'Zigbee endpoint'
+}
+
+function domainDetail(domain) {
+  return domainDescriptors[domain]?.detail ?? ''
 }
 
 function nextEndpointId() {
@@ -249,6 +318,14 @@ function openEntityPicker(index) {
   }
 }
 
+function entityPickerInputId(index) {
+  return `mapping-entity-${index}`
+}
+
+function entityPickerListId(index) {
+  return `mapping-entity-list-${index}`
+}
+
 function closeEntityPicker(index) {
   if (entityPickerOpenIndex.value === index) {
     entityPickerOpenIndex.value = -1
@@ -366,48 +443,82 @@ function saveRows() {
           </template>
           Load Entities
         </BaseButton>
-        <BaseButton variant="secondary" @click="addRow">
-          <template #icon>
-            <Plus :size="17" />
-          </template>
-          Add
-        </BaseButton>
-        <BaseButton variant="primary" :disabled="saving || !dirty || Boolean(localValidation)" :loading="saving" @click="saveRows">
-          <template #icon>
-            <Save :size="17" />
-          </template>
-          Save
-        </BaseButton>
       </template>
     </PageHeader>
 
-    <section class="summary-grid" aria-label="Mapping summary">
-      <article v-for="item in domainItems" :key="item.label" class="summary-tile">
+    <section class="workflow-grid" aria-label="Mapping workflow">
+      <article v-for="item in workflowItems" :key="item.label" class="workflow-step-card">
+        <StatusBadge :label="item.tone === 'success' ? 'ready' : item.tone" :tone="item.tone" />
         <span>{{ item.label }}</span>
         <strong>{{ item.value }}</strong>
+        <p>{{ item.detail }}</p>
+      </article>
+    </section>
+
+    <section class="summary-grid" aria-label="Mapping summary">
+      <article v-for="item in domainItems" :key="item.label" class="summary-tile">
+        <span>{{ domainLabel(item.label) }}</span>
+        <strong>{{ item.value }}</strong>
+        <small>{{ domainZigbeeTarget(item.label) }}</small>
         <StatusBadge :label="item.value > 0 ? 'mapped' : 'empty'" :tone="item.value > 0 ? 'success' : 'neutral'" />
       </article>
     </section>
 
-    <BaseCard title="Endpoint Plan">
+    <BaseCard title="Endpoint Plan" subtitle="Select the HA domain first; it controls the Zigbee device type.">
+      <template #actions>
+        <BaseButton variant="secondary" @click="addRow">
+          <template #icon>
+            <Plus :size="17" />
+          </template>
+          Add Mapping
+        </BaseButton>
+        <BaseButton
+          variant="primary"
+          :disabled="saving || !dirty || Boolean(localValidation)"
+          :loading="saving"
+          :title="saveDisabledReason || undefined"
+          @click="saveRows"
+        >
+          <template #icon>
+            <Save :size="17" />
+          </template>
+          Save Changes
+        </BaseButton>
+      </template>
+
       <EmptyState
         v-if="rows.length === 0"
         title="No mappings"
-        message="Add Home Assistant entities that should appear as Zigbee endpoints."
+        message="Load Home Assistant entities for faster selection, then add the entities that should appear as Zigbee endpoints."
       />
 
       <div v-else class="mapping-editor">
         <article v-for="(row, index) in rows" :key="`${index}-${row.entityId}`" class="mapping-editor-row">
+          <header class="mapping-editor-row__summary">
+            <div>
+              <StatusBadge :label="domainLabel(row.domain)" tone="neutral" />
+              <strong>{{ row.name || row.entityId || `Endpoint ${row.endpointId}` }}</strong>
+              <p>{{ domainZigbeeTarget(row.domain) }} / {{ row.entityId || 'No entity selected' }}</p>
+            </div>
+            <BaseButton variant="ghost" size="icon" :disabled="saving" aria-label="Remove mapping" @click="removeRow(index)">
+              <template #icon>
+                <Trash2 :size="18" />
+              </template>
+            </BaseButton>
+          </header>
+
           <label class="form-field">
             <span>Endpoint</span>
             <input v-model.number="row.endpointId" type="number" min="1" max="240" :disabled="saving" />
+            <small class="field-hint">Stable Zigbee endpoint ID.</small>
           </label>
 
           <label class="form-field">
             <span>Domain</span>
             <select v-model="row.domain" :disabled="saving" @change="onDomainChange(row, index)">
-              <option v-for="domain in domainOptions" :key="domain" :value="domain">{{ domain }}</option>
+              <option v-for="domain in domainOptions" :key="domain" :value="domain">{{ domainLabel(domain) }}</option>
             </select>
+            <small class="field-hint">{{ domainZigbeeTarget(row.domain) }}</small>
           </label>
 
           <label class="form-field">
@@ -415,11 +526,13 @@ function saveRows() {
             <select v-model="row.sensorKind" :disabled="saving || row.domain !== 'sensor'">
               <option v-for="kind in sensorKindOptions" :key="kind" :value="kind">{{ kind }}</option>
             </select>
+            <small class="field-hint">{{ row.domain === 'sensor' ? 'Controls the future Zigbee sensor type.' : 'Only used by sensor mappings.' }}</small>
           </label>
 
           <label class="form-field">
             <span>Name</span>
             <input v-model.trim="row.name" type="text" maxlength="32" :disabled="saving" />
+            <small class="field-hint">Displayed name, max 32 characters.</small>
           </label>
 
           <div class="form-field mapping-editor-row__entity">
@@ -428,8 +541,13 @@ function saveRows() {
               v-if="entityOptionsForRow(row).length > 0"
               class="entity-picker"
               :class="{ 'is-open': entityPickerOpenIndex === index }"
+              role="combobox"
+              :aria-expanded="entityPickerOpenIndex === index ? 'true' : 'false'"
+              aria-haspopup="listbox"
+              :aria-controls="entityPickerListId(index)"
             >
               <input
+                :id="entityPickerInputId(index)"
                 type="text"
                 :value="entitySearchValue(index, row)"
                 maxlength="96"
@@ -442,13 +560,15 @@ function saveRows() {
                 @keydown.esc.prevent="cancelEntitySearch(index)"
                 @blur="commitEntitySearch(row, index)"
               />
-              <div v-if="entityPickerOpenIndex === index" class="entity-picker__menu">
+              <div v-if="entityPickerOpenIndex === index" :id="entityPickerListId(index)" class="entity-picker__menu" role="listbox">
                 <button
                   v-for="entity in visibleEntityOptionsForRow(row, index)"
                   :key="entity.entityId"
                   type="button"
                   class="entity-picker__option"
                   :class="{ 'is-selected': entity.entityId === row.entityId }"
+                  role="option"
+                  :aria-selected="entity.entityId === row.entityId ? 'true' : 'false'"
                   @mousedown.prevent="selectEntity(row, index, entity)"
                 >
                   <strong>{{ entity.name || entity.entityId }}</strong>
@@ -463,13 +583,8 @@ function saveRows() {
               </div>
             </div>
             <input v-else v-model.trim="row.entityId" type="text" maxlength="96" :disabled="saving" />
+            <small class="field-hint">{{ domainDetail(row.domain) }}</small>
           </div>
-
-          <BaseButton variant="ghost" size="icon" :disabled="saving" aria-label="Remove mapping" @click="removeRow(index)">
-            <template #icon>
-              <Trash2 :size="18" />
-            </template>
-          </BaseButton>
         </article>
       </div>
 

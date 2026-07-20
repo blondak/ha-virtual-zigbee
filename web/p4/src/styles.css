@@ -446,6 +446,51 @@ p {
   gap: 12px;
 }
 
+.workflow-grid,
+.readiness-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.workflow-step-card,
+.readiness-grid > div {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  align-content: start;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.workflow-step-card > span:not(.status-badge),
+.readiness-grid span:not(.status-badge):not(.status-badge__dot),
+.section-label {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.workflow-step-card strong,
+.readiness-grid strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 17px;
+  line-height: 1.2;
+}
+
+.workflow-step-card p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
 .summary-tile {
   display: grid;
   min-height: 120px;
@@ -768,6 +813,44 @@ p {
   gap: 16px;
 }
 
+.action-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent-soft) 56%, var(--surface));
+}
+
+.action-panel--compact {
+  align-items: flex-start;
+}
+
+.action-panel > div {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.action-panel strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 17px;
+}
+
+.action-panel p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+}
+
+.secondary-action-row {
+  justify-content: flex-start;
+}
+
 .next-action > div {
   display: grid;
   min-width: 0;
@@ -875,17 +958,52 @@ p {
 
 .mapping-editor-row {
   display: grid;
-  grid-template-columns: 88px 138px 138px minmax(130px, 0.8fr) minmax(180px, 1fr) 38px;
+  grid-template-columns: 88px 138px 138px minmax(130px, 0.8fr) minmax(180px, 1fr);
   gap: 10px;
-  align-items: end;
+  align-items: start;
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface-soft);
 }
 
+.mapping-editor-row__summary {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  min-width: 0;
+  gap: 12px;
+  padding-bottom: 2px;
+}
+
+.mapping-editor-row__summary > div {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.mapping-editor-row__summary strong,
+.mapping-editor-row__summary p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mapping-editor-row__summary strong {
+  color: var(--text);
+  font-size: 16px;
+}
+
+.mapping-editor-row__summary p {
+  color: var(--text-muted);
+}
+
 .mapping-editor-row__entity {
   min-width: 0;
+}
+
+.mapping-editor-row > .form-field {
+  align-self: start;
 }
 
 .entity-picker {
@@ -1284,6 +1402,23 @@ p {
   gap: 14px;
 }
 
+.form-section {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-soft);
+}
+
+.form-section legend {
+  padding: 0 6px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 800;
+}
+
 .form-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1295,6 +1430,14 @@ p {
   gap: 8px;
   color: var(--text);
   font-weight: 680;
+}
+
+.field-hint {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .form-field input[type="file"],
@@ -1453,6 +1596,11 @@ progress::-moz-progress-bar {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .workflow-grid,
+  .readiness-grid {
+    grid-template-columns: 1fr;
+  }
+
   .content-grid,
   .firmware-layout,
   .usb-layout,
@@ -1463,11 +1611,11 @@ progress::-moz-progress-bar {
   }
 
   .mapping-editor-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) 38px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .mapping-editor-row__entity {
-    grid-column: span 2;
+    grid-column: 1 / -1;
   }
 }
 
@@ -1555,9 +1703,11 @@ progress::-moz-progress-bar {
   }
 
   .next-action,
+  .action-panel,
   .setup-step,
   .mapping-row,
   .device-state-row__main,
+  .mapping-editor-row__summary,
   .mapping-editor-row {
     align-items: stretch;
     display: grid;

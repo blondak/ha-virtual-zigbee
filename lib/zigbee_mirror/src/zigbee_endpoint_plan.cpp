@@ -47,10 +47,9 @@ bool make_zigbee_endpoint_plan(const Mapping &mapping, ZigbeeEndpointPlan *plan,
         result.server_clusters.push_back(zcl::kClusterOnOff);
         break;
     case EntityDomain::Light:
-        result.device_id = zcl::kDeviceDimmableLight;
+        result.device_id = zcl::kDeviceOnOffLight;
         add_light_utility_clusters(&result.server_clusters);
         result.server_clusters.push_back(zcl::kClusterOnOff);
-        result.server_clusters.push_back(zcl::kClusterLevelControl);
         break;
     case EntityDomain::BinarySensor:
         result.device_id = zcl::kDeviceIasZone;

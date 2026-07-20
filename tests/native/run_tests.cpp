@@ -525,8 +525,8 @@ void test_zigbee_endpoint_plans()
 
     expect(make_zigbee_endpoint_plan({2, EntityDomain::Light, SensorKind::Generic, "Lamp", "light.lamp"}, &plan, &error),
            "light endpoint plan is created");
-    expect(plan.device_id == zcl::kDeviceDimmableLight, "light uses dimmable light device");
-    expect(plan.server_clusters.back() == zcl::kClusterLevelControl, "light exposes level control");
+    expect(plan.device_id == zcl::kDeviceOnOffLight, "light uses on/off light device");
+    expect(plan.server_clusters.back() == zcl::kClusterOnOff, "light exposes on/off cluster");
 
     expect(make_zigbee_endpoint_plan({3, EntityDomain::Sensor, SensorKind::Temperature, "Temp", "sensor.temp"}, &plan, &error),
            "temperature sensor endpoint plan is created");

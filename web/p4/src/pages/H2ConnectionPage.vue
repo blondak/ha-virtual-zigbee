@@ -156,7 +156,6 @@ const emit = defineEmits({
 
 const selectedTransport = ref(fallbackTransports[0].id)
 
-const advancedMode = computed(() => props.uiMode !== 'standard')
 const debugMode = computed(() => props.uiMode === 'debug')
 const supportedTransports = computed(() => {
   const transports = props.h2Link?.supportedTransports
@@ -398,6 +397,99 @@ const canReconnectZigbeeNetwork = computed(() =>
   !zigbeeNetworkActionBusy.value &&
   !h2Ota.value.active,
 )
+const zigbeeActionItems = computed(() => [
+  {
+    id: 'restart',
+    label: 'Restart H2',
+    detail: 'Rebuild Zigbee endpoints after mapping or endpoint-type changes.',
+    icon: RotateCcw,
+    variant: 'primary',
+    visible: Boolean(h2Zigbee.value.restartRequired),
+    disabled: !canRestartH2.value,
+    loading: props.h2Restarting,
+  },
+  {
+    id: 'pair',
+    label: 'Pair Zigbee',
+    detail: 'Open a pairing window when the device is not joined yet.',
+    icon: Radio,
+    variant: 'primary',
+    visible: !h2Zigbee.value.joined,
+    disabled: !canStartZigbeePairing.value,
+    loading: props.zigbeePairing,
+  },
+  {
+    id: 'rejoin',
+    label: h2Zigbee.value.joined ? 'Reannounce' : 'Reconnect',
+    detail: h2Zigbee.value.joined
+      ? 'Ask H2 to announce itself on the current network. Coordinators may still keep cached descriptors.'
+      : 'Try to reconnect or start a bounded pairing window.',
+    icon: RefreshCcw,
+    variant: h2Zigbee.value.joined ? 'secondary' : 'primary',
+    visible: true,
+    disabled: !canReconnectZigbeeNetwork.value,
+    loading: props.zigbeeNetworkAction === 'rejoin',
+  },
+  {
+    id: 'scan',
+    label: 'Scan Networks',
+    detail: 'Diagnostic scan for nearby Zigbee networks.',
+    icon: Search,
+    variant: 'secondary',
+    visible: true,
+    disabled: !canStartH2ZigbeeScan.value,
+    loading: props.h2ZigbeeScanning || h2ZigbeeScanActive.value,
+  },
+  {
+    id: 'leave',
+    label: 'Disconnect',
+    detail: 'Leave the current network. Pairing will be required again.',
+    icon: Unplug,
+    variant: 'secondary',
+    visible: Boolean(h2Zigbee.value.joined),
+    disabled: !canDisconnectZigbeeNetwork.value,
+    loading: props.zigbeeNetworkAction === 'leave',
+  },
+])
+const primaryZigbeeAction = computed(() => {
+  if (h2Zigbee.value.restartRequired) {
+    return zigbeeActionItems.value.find((item) => item.id === 'restart')
+  }
+  if (!h2Zigbee.value.joined) {
+    return zigbeeActionItems.value.find((item) => item.id === 'pair')
+  }
+  return zigbeeActionItems.value.find((item) => item.id === 'rejoin')
+})
+const secondaryZigbeeActions = computed(() =>
+  zigbeeActionItems.value.filter((item) => item.visible && item.id !== primaryZigbeeAction.value?.id),
+)
+const zigbeeActionTitle = computed(() => {
+  if (h2Zigbee.value.restartRequired) {
+    return 'Endpoint restart needed'
+  }
+  if (h2Zigbee.value.waitingForConfig) {
+    return 'Add at least one mapping first'
+  }
+  if (h2Zigbee.value.pairingActive || h2Zigbee.value.pairingRequested) {
+    return 'Pairing is in progress'
+  }
+  if (h2Zigbee.value.joined) {
+    return 'Zigbee is joined'
+  }
+  if (h2Zigbee.value.started) {
+    return 'Ready to pair'
+  }
+  if (h2Reachable.value) {
+    return 'Zigbee stack is not started'
+  }
+  return 'H2 is offline'
+})
+const zigbeeActionDetail = computed(() => {
+  if (primaryZigbeeAction.value?.disabled && h2Zigbee.value.lastEvent) {
+    return h2Zigbee.value.lastEvent
+  }
+  return primaryZigbeeAction.value?.detail || h2StatusMessage.value
+})
 
 watch(
   () => currentTransportId.value,
@@ -413,6 +505,24 @@ function selectTransport(transport) {
 
 function saveTransport() {
   emit('save', selectedTransport.value)
+}
+
+function runZigbeeAction(action) {
+  if (!action || action.disabled) {
+    return
+  }
+
+  if (action.id === 'restart') {
+    emit('restartH2')
+  } else if (action.id === 'pair') {
+    emit('startZigbeePairing')
+  } else if (action.id === 'scan') {
+    emit('startH2ZigbeeScan')
+  } else if (action.id === 'leave') {
+    emit('disconnectZigbeeNetwork')
+  } else if (action.id === 'rejoin') {
+    emit('reconnectZigbeeNetwork')
+  }
 }
 
 function formatDuration(value) {
@@ -473,7 +583,7 @@ function usbClassLabel(device) {
 
 <template>
   <div class="page-stack">
-    <PageHeader title="Connections" subtitle="Home Assistant, H2 transport and Zigbee state" />
+    <PageHeader title="H2 + Zigbee" subtitle="H2 transport, Zigbee pairing and radio state" />
 
     <div class="connections-grid">
       <BaseCard title="Home Assistant">
@@ -498,75 +608,50 @@ function usbClassLabel(device) {
       </BaseCard>
 
       <BaseCard title="Zigbee">
-        <template #actions>
-          <BaseButton
-            v-if="h2Zigbee.restartRequired"
-            variant="primary"
-            size="sm"
-            :disabled="!canRestartH2"
-            :loading="h2Restarting"
-            @click="$emit('restartH2')"
-          >
-            <template #icon>
-              <RotateCcw :size="16" />
-            </template>
-            Restart H2
-          </BaseButton>
-          <BaseButton
-            variant="secondary"
-            size="sm"
-            :disabled="!canStartH2ZigbeeScan"
-            :loading="h2ZigbeeScanning || h2ZigbeeScanActive"
-            @click="$emit('startH2ZigbeeScan')"
-          >
-            <template #icon>
-              <Search :size="16" />
-            </template>
-            Scan
-          </BaseButton>
-          <BaseButton
-            variant="secondary"
-            size="sm"
-            :disabled="!canDisconnectZigbeeNetwork"
-            :loading="zigbeeNetworkAction === 'leave'"
-            @click="$emit('disconnectZigbeeNetwork')"
-          >
-            <template #icon>
-              <Unplug :size="16" />
-            </template>
-            Disconnect
-          </BaseButton>
-          <BaseButton
-            variant="secondary"
-            size="sm"
-            :disabled="!canReconnectZigbeeNetwork"
-            :loading="zigbeeNetworkAction === 'rejoin'"
-            @click="$emit('reconnectZigbeeNetwork')"
-          >
-            <template #icon>
-              <RefreshCcw :size="16" />
-            </template>
-            Reconnect
-          </BaseButton>
-          <BaseButton
-            variant="secondary"
-            size="sm"
-            :disabled="!canStartZigbeePairing"
-            :loading="zigbeePairing"
-            @click="$emit('startZigbeePairing')"
-          >
-            <template #icon>
-              <Radio :size="16" />
-            </template>
-            Pair
-          </BaseButton>
-        </template>
-
         <div class="mode-status-row">
           <StatusBadge :label="zigbeeRuntimeLabel" :tone="zigbeeRuntimeTone" />
           <StatusBadge :label="zigbeeRoutingLabel" :tone="zigbeeRoutingTone" />
           <StatusBadge :label="zigbeeStatus" :tone="zigbeeStatusTone" />
         </div>
+
+        <div class="action-panel">
+          <div>
+            <span class="section-label">Recommended action</span>
+            <strong>{{ zigbeeActionTitle }}</strong>
+            <p>{{ zigbeeActionDetail }}</p>
+          </div>
+          <BaseButton
+            v-if="primaryZigbeeAction"
+            :variant="primaryZigbeeAction.variant"
+            :disabled="primaryZigbeeAction.disabled"
+            :loading="primaryZigbeeAction.loading"
+            @click="runZigbeeAction(primaryZigbeeAction)"
+          >
+            <template #icon>
+              <component :is="primaryZigbeeAction.icon" :size="17" />
+            </template>
+            {{ primaryZigbeeAction.label }}
+          </BaseButton>
+        </div>
+
+        <div class="button-row secondary-action-row" aria-label="Secondary Zigbee actions">
+          <BaseButton
+            v-for="action in secondaryZigbeeActions"
+            :key="action.id"
+            :variant="action.variant"
+            size="sm"
+            :disabled="action.disabled"
+            :loading="action.loading"
+            :title="action.detail"
+            @click="runZigbeeAction(action)"
+          >
+            <template #icon>
+              <component :is="action.icon" :size="16" />
+            </template>
+            {{ action.label }}
+          </BaseButton>
+        </div>
+
         <p v-if="h2Zigbee.restartRequired" class="notice notice--warning">
           Endpoint stack was updated. Restart H2 to rebuild Zigbee endpoints before pairing.
         </p>
@@ -673,7 +758,7 @@ function usbClassLabel(device) {
 
       <BaseCard title="H2 Transport" subtitle="P4 to H2 runtime link">
         <form class="h2-link-form" @submit.prevent="saveTransport">
-          <div v-if="advancedMode" class="mode-options" role="radiogroup" aria-label="H2 connection transport">
+          <div class="mode-options" role="radiogroup" aria-label="H2 connection transport">
             <button
               v-for="transport in supportedTransports"
               :key="transport.id"
@@ -698,7 +783,7 @@ function usbClassLabel(device) {
               <span>Stored</span>
               <strong>{{ currentTransport.label }}</strong>
             </div>
-            <div v-if="advancedMode">
+            <div>
               <span>Selected</span>
               <strong>{{ selectedTransportDescriptor.label }}</strong>
             </div>
@@ -727,7 +812,7 @@ function usbClassLabel(device) {
           <ErrorState v-if="saveError" title="H2 connection save failed" :message="saveError" />
           <ErrorState v-if="restartError" title="P4 restart failed" :message="restartError" />
 
-          <div v-if="advancedMode" class="button-row">
+          <div class="button-row">
             <BaseButton type="submit" variant="primary" :disabled="!isDirty || saving" :loading="saving">
               <template #icon>
                 <Save :size="18" />

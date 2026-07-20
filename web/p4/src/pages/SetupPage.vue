@@ -309,69 +309,81 @@ function restoreConfiguration() {
 
     <BaseCard title="Home Assistant">
       <form class="firmware-form" @submit.prevent="saveConfiguration">
-        <label class="form-field">
-          <span>Device name</span>
-          <input v-model="deviceName" type="text" maxlength="32" :disabled="saving" />
-        </label>
+        <fieldset class="form-section">
+          <legend>Required connection</legend>
 
-        <label class="form-field">
-          <span>Home Assistant URL</span>
-          <input v-model="haUrl" type="url" maxlength="160" placeholder="https://homeassistant.local:8123" :disabled="saving" />
-        </label>
+          <label class="form-field">
+            <span>Device name</span>
+            <input v-model="deviceName" type="text" maxlength="32" :disabled="saving" />
+            <small class="field-hint">Shown in local UI and backup metadata.</small>
+          </label>
 
-        <label class="form-field">
-          <span>Connect address</span>
-          <input v-model="haConnectAddress" type="text" maxlength="96" placeholder="192.168.1.50 or 192.168.1.50:8123" :disabled="saving" />
-        </label>
+          <label class="form-field">
+            <span>Home Assistant URL</span>
+            <input v-model="haUrl" type="url" maxlength="160" placeholder="https://homeassistant.local:8123" :disabled="saving" />
+            <small class="field-hint">Use the public HA URL, including scheme and port.</small>
+          </label>
 
-        <label class="form-field">
-          <span>TLS verification</span>
-          <select v-model="haTlsMode" :disabled="saving">
-            <option v-for="option in tlsModeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-          </select>
-        </label>
+          <label class="form-field">
+            <span>Long-lived access token</span>
+            <input
+              v-model="haToken"
+              type="password"
+              maxlength="512"
+              autocomplete="new-password"
+              :placeholder="haConfigured ? 'Configured; leave blank to keep current token' : 'Paste token'"
+              :disabled="saving"
+            />
+            <small class="field-hint">Leave blank to keep the currently stored token.</small>
+          </label>
+        </fieldset>
 
-        <label class="form-field">
-          <span>WebSocket TLS verification</span>
-          <select v-model="haWebSocketTlsMode" :disabled="saving">
-            <option v-for="option in webSocketTlsModeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-          </select>
-        </label>
+        <fieldset class="form-section">
+          <legend>Advanced connection</legend>
 
-        <label v-if="haTlsMode === 'custom_ca' || haWebSocketTlsMode === 'custom_ca'" class="form-field">
-          <span>Custom CA certificate</span>
-          <textarea
-            v-model="haCaCertPem"
-            rows="8"
-            maxlength="3900"
-            spellcheck="false"
-            :placeholder="haCaConfigured ? 'Configured; leave blank to keep current certificate' : '-----BEGIN CERTIFICATE-----'"
-            :disabled="saving"
-          />
-        </label>
+          <label class="form-field">
+            <span>Connect address</span>
+            <input v-model="haConnectAddress" type="text" maxlength="96" placeholder="192.168.1.50 or 192.168.1.50:8123" :disabled="saving" />
+            <small class="field-hint">Optional direct host/IP when DNS or certificate hostname differs.</small>
+          </label>
 
-        <label
-          v-if="haTlsMode !== 'insecure' || (haWebSocketTlsMode !== 'inherit' && haWebSocketTlsMode !== 'insecure')"
-          class="checkbox-field"
-        >
-          <input v-model="haSkipCertCommonNameCheck" type="checkbox" :disabled="saving" />
-          <span>Skip hostname check</span>
-        </label>
+          <label class="form-field">
+            <span>TLS verification</span>
+            <select v-model="haTlsMode" :disabled="saving">
+              <option v-for="option in tlsModeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+            </select>
+          </label>
 
-        <p v-if="haTlsMode === 'insecure'" class="notice notice--warning">Certificate verification is disabled.</p>
-        <p v-if="haWebSocketTlsMode === 'insecure'" class="notice notice--warning">WebSocket certificate verification is disabled.</p>
+          <label class="form-field">
+            <span>WebSocket TLS verification</span>
+            <select v-model="haWebSocketTlsMode" :disabled="saving">
+              <option v-for="option in webSocketTlsModeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+            </select>
+          </label>
 
-        <label class="form-field">
-          <span>Long-lived access token</span>
-          <input
-            v-model="haToken"
-            type="password"
-            maxlength="512"
-            autocomplete="new-password"
-            :placeholder="haConfigured ? 'Configured; leave blank to keep current token' : 'Paste token'"
-            :disabled="saving"
-          />
-        </label>
+          <label v-if="haTlsMode === 'custom_ca' || haWebSocketTlsMode === 'custom_ca'" class="form-field">
+            <span>Custom CA certificate</span>
+            <textarea
+              v-model="haCaCertPem"
+              rows="8"
+              maxlength="3900"
+              spellcheck="false"
+              :placeholder="haCaConfigured ? 'Configured; leave blank to keep current certificate' : '-----BEGIN CERTIFICATE-----'"
+              :disabled="saving"
+            />
+          </label>
+
+          <label
+            v-if="haTlsMode !== 'insecure' || (haWebSocketTlsMode !== 'inherit' && haWebSocketTlsMode !== 'insecure')"
+            class="checkbox-field"
+          >
+            <input v-model="haSkipCertCommonNameCheck" type="checkbox" :disabled="saving" />
+            <span>Skip hostname check</span>
+          </label>
+
+          <p v-if="haTlsMode === 'insecure'" class="notice notice--warning">Certificate verification is disabled.</p>
+          <p v-if="haWebSocketTlsMode === 'insecure'" class="notice notice--warning">WebSocket certificate verification is disabled.</p>
+        </fieldset>
 
         <BaseButton variant="primary" type="submit" :loading="saving" :disabled="saving" block>
           <template #icon>
