@@ -144,6 +144,18 @@ const apiPayloads = {
         on: true,
         available: true,
         controllable: true,
+        zigbee: {
+          supported: true,
+          reported: true,
+          state: 'on',
+          on: true,
+          sequence: 50012,
+          reportedAtUptimeMs: 123456,
+          ageMs: 1200,
+          stale: false,
+          synchronized: true,
+          source: 'state_applied',
+        },
         ha: {
           ok: true,
         },
@@ -1006,6 +1018,8 @@ test('devices keep technical details and control in a secondary expansion', asyn
   await deviceRow.click()
 
   await expect(page.getByText('light.demo', { exact: true })).toBeVisible()
+  await expect(page.getByText('H2 reported state', { exact: true })).toBeVisible()
+  await expect(page.getByText('In sync', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Turn off Demo light' })).toBeVisible()
   await expect(page.getByText('Zigbee value', { exact: true })).toHaveCount(0)
 })
@@ -1041,6 +1055,42 @@ test('devices needing attention are sorted before available devices', async ({ p
   await expect(deviceRows).toHaveCount(2)
   await expect(deviceRows.first()).toContainText('Unavailable plug')
   await expect(deviceRows.nth(1)).toContainText('Demo light')
+})
+
+test('devices surface a fresh H2 state that differs from Home Assistant', async ({ page }) => {
+  await page.route('**/api/devices', async (route) => {
+    const synchronizedDevice = apiPayloads['/api/devices'].devices[0]
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ...apiPayloads['/api/devices'],
+        count: 2,
+        devices: [
+          synchronizedDevice,
+          {
+            ...synchronizedDevice,
+            endpointId: 2,
+            name: 'Mismatched light',
+            entityId: 'light.mismatched',
+            zigbee: {
+              ...synchronizedDevice.zigbee,
+              state: 'off',
+              on: false,
+              synchronized: false,
+            },
+          },
+        ],
+      }),
+    })
+  })
+
+  await page.goto('/#devices')
+
+  const deviceRows = page.locator('.v-expansion-panel-title')
+  await expect(deviceRows.first()).toContainText('Mismatched light')
+  await deviceRows.first().click()
+  await expect(page.getByText('Out of sync', { exact: true })).toBeVisible()
 })
 
 test('diagnostics console uses a native fullscreen dialog', async ({ page }) => {

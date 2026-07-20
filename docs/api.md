@@ -300,7 +300,34 @@ endpoint planner.
 `GET /api/devices` returns the saved mappings with current Home Assistant state
 lookups for state-capable mappings. `switch`, `light`, `sensor`, and
 `binary_sensor` mappings are state-capable; only `switch` and `light` are
-controllable from this endpoint. `POST /api/devices` accepts:
+controllable from this endpoint.
+
+Switch and light entries also include the last On/Off state reported by H2:
+
+```json
+{
+  "zigbee": {
+    "supported": true,
+    "reported": true,
+    "state": "on",
+    "on": true,
+    "sequence": 50012,
+    "reportedAtUptimeMs": 123456,
+    "ageMs": 1200,
+    "stale": false,
+    "synchronized": true,
+    "source": "state_applied"
+  }
+}
+```
+
+`reportedAtUptimeMs` is based on P4 monotonic uptime, while `ageMs` is directly
+usable by clients. `synchronized` compares the fresh H2 report with the HA
+state. It is `null` when H2 has not reported, the report is stale, or HA state
+is unavailable. Older H2 firmware remains compatible and produces
+`reported: false`.
+
+`POST /api/devices` accepts:
 
 ```json
 {

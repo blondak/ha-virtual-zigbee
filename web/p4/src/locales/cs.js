@@ -156,7 +156,7 @@ export default {
   },
   devices: {
     title: 'Zařízení',
-    subtitle: 'Aktuální stav mapovaných entit v Home Assistantu',
+    subtitle: 'Stav mapovaných entit v Home Assistantu a H2',
     loading: 'Načítání stavů zařízení',
     bridgeStatus: 'Stav bridge',
     actions: {
@@ -198,6 +198,19 @@ export default {
       unavailable: 'Nedostupné',
       unknown: 'Stav není známý',
       haError: 'Chyba HA',
+    },
+    zigbee: {
+      reportedState: 'Stav hlášený H2',
+      lastReport: 'Poslední hlášení H2',
+      synchronization: 'Synchronizace HA / H2',
+      notSupported: 'Není podporováno',
+      notReported: 'Nenahlášeno',
+      stale: 'Hlášení je zastaralé',
+      inSync: 'Synchronizováno',
+      outOfSync: 'Nesynchronizováno',
+      justNow: 'Právě teď',
+      secondsAgo: 'před {count} s',
+      minutesAgo: 'před {count} min',
     },
     details: {
       entityId: 'Entity ID',

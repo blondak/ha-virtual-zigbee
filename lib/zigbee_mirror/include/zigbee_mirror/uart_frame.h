@@ -24,6 +24,7 @@ enum class FrameType : uint8_t {
     Status = 7,
     Error = 8,
     Control = 9,
+    StateApplied = 10,
 };
 
 enum class DecodeStatus : uint8_t {

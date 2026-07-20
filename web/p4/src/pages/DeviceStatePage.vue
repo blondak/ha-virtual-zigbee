@@ -90,7 +90,10 @@ function attentionRank(device) {
   if (!device.available) {
     return 1
   }
-  return 2
+  if (device.zigbee?.reported && (device.zigbee.stale || device.zigbee.synchronized === false)) {
+    return 2
+  }
+  return 3
 }
 
 function stateLabel(device) {
@@ -131,13 +134,64 @@ function availabilityLabel(device) {
   return device.available ? t('devices.availability.available') : t('devices.availability.unavailable')
 }
 
+function h2StateLabel(device) {
+  if (!device?.zigbee?.supported) {
+    return t('devices.zigbee.notSupported')
+  }
+  if (!device.zigbee.reported) {
+    return t('devices.zigbee.notReported')
+  }
+  return device.zigbee.on ? t('devices.state.on') : t('devices.state.off')
+}
+
+function h2ReportAgeLabel(device) {
+  if (!device?.zigbee?.reported || !Number.isFinite(Number(device.zigbee.ageMs))) {
+    return '-'
+  }
+  const seconds = Math.max(0, Math.floor(Number(device.zigbee.ageMs) / 1000))
+  if (seconds < 2) {
+    return t('devices.zigbee.justNow')
+  }
+  if (seconds < 60) {
+    return t('devices.zigbee.secondsAgo', { count: seconds })
+  }
+  return t('devices.zigbee.minutesAgo', { count: Math.floor(seconds / 60) })
+}
+
+function h2SynchronizationLabel(device) {
+  if (!device?.zigbee?.supported) {
+    return t('devices.zigbee.notSupported')
+  }
+  if (!device.zigbee.reported) {
+    return t('devices.zigbee.notReported')
+  }
+  if (device.zigbee.stale) {
+    return t('devices.zigbee.stale')
+  }
+  if (device.zigbee.synchronized === true) {
+    return t('devices.zigbee.inSync')
+  }
+  if (device.zigbee.synchronized === false) {
+    return t('devices.zigbee.outOfSync')
+  }
+  return t('devices.state.unknown')
+}
+
 function deviceDetailItems(device) {
-  return [
+  const items = [
     { label: t('devices.details.entityId'), value: device.entityId ?? '-' },
     { label: t('devices.details.endpoint'), value: device.endpointId ?? '-' },
     { label: t('devices.details.capability'), value: device.controllable ? t('devices.details.control') : t('devices.details.readOnly') },
     { label: t('devices.details.haResult'), value: device.ha?.ok ? t('devices.details.ok') : device.ha?.err ?? t('devices.state.unknown') },
   ]
+  if (device.zigbee?.supported) {
+    items.push(
+      { label: t('devices.zigbee.reportedState'), value: h2StateLabel(device) },
+      { label: t('devices.zigbee.lastReport'), value: h2ReportAgeLabel(device) },
+      { label: t('devices.zigbee.synchronization'), value: h2SynchronizationLabel(device) },
+    )
+  }
+  return items
 }
 
 function commandBusy(device) {

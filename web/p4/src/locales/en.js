@@ -156,7 +156,7 @@ export default {
   },
   devices: {
     title: 'Devices',
-    subtitle: 'Current Home Assistant state for mapped entities',
+    subtitle: 'Home Assistant and H2 state for mapped entities',
     loading: 'Loading device states',
     bridgeStatus: 'Bridge status',
     actions: {
@@ -198,6 +198,19 @@ export default {
       unavailable: 'Unavailable',
       unknown: 'State unknown',
       haError: 'HA error',
+    },
+    zigbee: {
+      reportedState: 'H2 reported state',
+      lastReport: 'Last H2 report',
+      synchronization: 'HA / H2 synchronization',
+      notSupported: 'Not supported',
+      notReported: 'Not reported',
+      stale: 'Report is stale',
+      inSync: 'In sync',
+      outOfSync: 'Out of sync',
+      justNow: 'Just now',
+      secondsAgo: '{count}s ago',
+      minutesAgo: '{count}m ago',
     },
     details: {
       entityId: 'Entity ID',

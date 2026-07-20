@@ -25,10 +25,11 @@ CRC      2 bytes  CRC-16/CCITT over VERSION..PAYLOAD
 | 7 | Status | both |
 | 8 | Error | both |
 | 9 | Control | P4 -> H2 |
+| 10 | StateApplied | H2 -> P4 |
 
-The current runtime uses `EndpointConfig`, `StateReport`, `ZigbeeCommand`,
-`Status`/`Error`, and `Control`. `SetOnOff` and `SetLevel` are reserved frame
-types and are not used by the current P4/H2 runtime.
+The current runtime uses `EndpointConfig`, `StateReport`, `StateApplied`,
+`ZigbeeCommand`, `Status`/`Error`, and `Control`. `SetOnOff` and `SetLevel` are
+reserved frame types and are not used by the current P4/H2 runtime.
 
 ## ZigbeeCommand payload
 
@@ -53,6 +54,22 @@ the Zigbee network when joined. It uses the same shared OnOff payload:
 endpoint_id: u8
 on: u8          0=off, non-zero=on
 ```
+
+## StateApplied payload
+
+`StateApplied` confirms the On/Off value currently held by an H2 Zigbee
+endpoint. H2 sends it immediately after applying a `StateReport`, and repeats
+known endpoint values periodically so P4 can detect stale reports. Commands
+received from the Zigbee coordinator are also represented by their
+`ZigbeeCommand` frame and refresh the same P4-side state cache.
+
+```text
+endpoint_id: u8
+on: u8          0=off, non-zero=on
+```
+
+For the immediate confirmation, H2 preserves the sequence number of the
+corresponding `StateReport`. Periodic refreshes use an H2-generated sequence.
 
 ## EndpointConfig payload
 

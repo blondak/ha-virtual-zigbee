@@ -70,6 +70,23 @@ void test_uart_frame_round_trip()
     expect(parse_onoff_payload(output.payload, &payload), "decoded payload parses");
     expect(payload.endpoint_id == 3, "decoded endpoint matches");
     expect(payload.on, "decoded on/off state matches");
+
+    const Frame applied{
+        FrameType::StateApplied,
+        43,
+        make_onoff_payload(3, false),
+    };
+    const std::vector<uint8_t> applied_bytes = encode_frame(applied);
+    Frame applied_output;
+    status = DecodeStatus::NeedMore;
+    for (const uint8_t byte : applied_bytes) {
+        status = decoder.push(byte, &applied_output);
+    }
+    expect(status == DecodeStatus::FrameReady, "state applied frame decodes");
+    expect(applied_output.type == FrameType::StateApplied, "state applied frame type is preserved");
+    expect(applied_output.sequence == 43, "state applied sequence is preserved");
+    expect(parse_onoff_payload(applied_output.payload, &payload), "state applied payload parses");
+    expect(payload.endpoint_id == 3 && !payload.on, "state applied value matches");
 }
 
 void test_endpoint_config_payload()

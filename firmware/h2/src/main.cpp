@@ -93,6 +93,10 @@ constexpr const char *kTag = "h2_zigbee";
 #define ZM_H2_DEBUG_HEARTBEAT_MS 5000
 #endif
 
+#ifndef ZM_H2_STATE_HEARTBEAT_MS
+#define ZM_H2_STATE_HEARTBEAT_MS 10000
+#endif
+
 #ifndef ZM_H2_UART_VERBOSE_LOGS
 #define ZM_H2_UART_VERBOSE_LOGS 0
 #endif
@@ -152,6 +156,11 @@ struct H2OtaSession {
     mbedtls_sha256_context sha = {};
 };
 
+struct H2ReportedEndpointState {
+    bool valid = false;
+    bool on = false;
+};
+
 H2OtaSession g_ota;
 uint32_t g_uart_rx_bytes = 0;
 uint32_t g_uart_rx_frames = 0;
@@ -185,8 +194,11 @@ uint32_t g_zigbee_p4_state_reports_failed = 0;
 uint32_t g_zigbee_onoff_reports_sent = 0;
 uint32_t g_zigbee_onoff_reports_failed = 0;
 uint16_t g_zigbee_command_sequence = 40000;
+uint16_t g_zigbee_state_sequence = 50000;
 bool g_zigbee_applying_p4_state = false;
 uint8_t g_zigbee_applying_p4_state_endpoint = 0;
+std::array<H2ReportedEndpointState, 256> g_zigbee_reported_endpoint_states = {};
+portMUX_TYPE g_zigbee_reported_endpoint_state_lock = portMUX_INITIALIZER_UNLOCKED;
 bool g_zigbee_factory_new = false;
 bool g_zigbee_unpair_reset_scheduled = false;
 uint16_t g_zigbee_pan_id = 0;
@@ -712,6 +724,59 @@ esp_err_t send_uart_frame(zigbee_mirror::FrameType type, uint16_t sequence, cons
         xSemaphoreGive(g_uart_tx_lock);
     }
     return err;
+}
+
+uint16_t next_zigbee_state_sequence()
+{
+    const uint16_t sequence = g_zigbee_state_sequence++;
+    if (g_zigbee_state_sequence < 50000) {
+        g_zigbee_state_sequence = 50000;
+    }
+    return sequence;
+}
+
+void remember_zigbee_onoff_state(uint8_t endpoint_id, bool on)
+{
+    portENTER_CRITICAL(&g_zigbee_reported_endpoint_state_lock);
+    g_zigbee_reported_endpoint_states[endpoint_id].valid = true;
+    g_zigbee_reported_endpoint_states[endpoint_id].on = on;
+    portEXIT_CRITICAL(&g_zigbee_reported_endpoint_state_lock);
+}
+
+esp_err_t send_zigbee_state_applied(uint16_t sequence, uint8_t endpoint_id, bool on)
+{
+    return send_uart_frame(zigbee_mirror::FrameType::StateApplied,
+                           sequence,
+                           zigbee_mirror::make_onoff_payload(endpoint_id, on));
+}
+
+void h2_state_heartbeat_task(void *arg)
+{
+    (void)arg;
+
+    while (true) {
+        vTaskDelay(pdMS_TO_TICKS(ZM_H2_STATE_HEARTBEAT_MS));
+        for (size_t endpoint_id = 1; endpoint_id < g_zigbee_reported_endpoint_states.size(); ++endpoint_id) {
+            H2ReportedEndpointState state;
+            portENTER_CRITICAL(&g_zigbee_reported_endpoint_state_lock);
+            state = g_zigbee_reported_endpoint_states[endpoint_id];
+            portEXIT_CRITICAL(&g_zigbee_reported_endpoint_state_lock);
+            if (!state.valid) {
+                continue;
+            }
+
+            const esp_err_t err = send_zigbee_state_applied(next_zigbee_state_sequence(),
+                                                            static_cast<uint8_t>(endpoint_id),
+                                                            state.on);
+            if (err != ESP_OK) {
+                ESP_LOGW(kTag,
+                         "H2 state heartbeat failed: endpoint=%u state=%s err=%s",
+                         static_cast<unsigned>(endpoint_id),
+                         state.on ? "on" : "off",
+                         esp_err_to_name(err));
+            }
+        }
+    }
 }
 
 void send_status(uint16_t sequence, zigbee_mirror::StatusCode code, const char *message)
@@ -1858,11 +1923,15 @@ void handle_state_report_frame(const zigbee_mirror::Frame &frame)
     const esp_err_t err = apply_zigbee_onoff_state_from_p4(payload.endpoint_id, payload.on);
     if (err == ESP_OK) {
         ++g_zigbee_p4_state_reports_applied;
+        const esp_err_t confirm_err = send_zigbee_state_applied(frame.sequence,
+                                                                payload.endpoint_id,
+                                                                payload.on);
         ESP_LOGI(kTag,
-                 "P4 state report applied to Zigbee: seq=%u endpoint=%u state=%s reports=%lu/%lu/%lu",
+                 "P4 state report applied to Zigbee: seq=%u endpoint=%u state=%s confirmation=%s reports=%lu/%lu/%lu",
                  frame.sequence,
                  static_cast<unsigned>(payload.endpoint_id),
                  payload.on ? "on" : "off",
+                 esp_err_to_name(confirm_err),
                  static_cast<unsigned long>(g_zigbee_p4_state_reports_received),
                  static_cast<unsigned long>(g_zigbee_p4_state_reports_applied),
                  static_cast<unsigned long>(g_zigbee_p4_state_reports_failed));
@@ -1988,6 +2057,15 @@ void start_runtime_uart_agent()
                     tskIDLE_PRIORITY + 2,
                     nullptr) != pdPASS) {
         ESP_LOGE(kTag, "failed to start H2 UART task");
+    }
+
+    if (xTaskCreate(h2_state_heartbeat_task,
+                    "h2_state",
+                    3072,
+                    nullptr,
+                    tskIDLE_PRIORITY + 1,
+                    nullptr) != pdPASS) {
+        ESP_LOGE(kTag, "failed to start H2 state heartbeat task");
     }
 }
 
@@ -2426,7 +2504,15 @@ esp_err_t apply_zigbee_onoff_state_from_p4(uint8_t endpoint_id, bool on)
                  "Zigbee OnOff attribute updated from P4: endpoint=%u state=%s",
                  static_cast<unsigned>(endpoint_id),
                  on ? "on" : "off");
-        err = report_zigbee_onoff_state(endpoint_id, on);
+        remember_zigbee_onoff_state(endpoint_id, on);
+        const esp_err_t report_err = report_zigbee_onoff_state(endpoint_id, on);
+        if (report_err != ESP_OK) {
+            ESP_LOGW(kTag,
+                     "Zigbee OnOff attribute applied but coordinator report failed: endpoint=%u state=%s err=%s",
+                     static_cast<unsigned>(endpoint_id),
+                     on ? "on" : "off",
+                     esp_err_to_name(report_err));
+        }
     }
 
     esp_zb_lock_release();
@@ -2470,6 +2556,7 @@ esp_err_t zigbee_attribute_handler(const esp_zb_zcl_set_attr_value_message_t *me
         return ESP_OK;
     }
     ++g_zigbee_commands_received;
+    remember_zigbee_onoff_state(static_cast<uint8_t>(message->info.dst_endpoint), on);
     ESP_LOGI(kTag,
              "Zigbee OnOff command accepted: endpoint=%u state=%s commands=%lu",
              static_cast<unsigned>(message->info.dst_endpoint),

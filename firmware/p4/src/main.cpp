@@ -277,6 +277,10 @@ struct WebLogSseClient {
 #define ZM_H2_ENDPOINT_CONFIG_TIMEOUT_MS 5000
 #endif
 
+#ifndef ZM_H2_STATE_STALE_AFTER_MS
+#define ZM_H2_STATE_STALE_AFTER_MS 30000
+#endif
+
 #ifndef ZM_P4_DEBUG_TASK_STACK_SIZE
 #define ZM_P4_DEBUG_TASK_STACK_SIZE 4096
 #endif
@@ -410,6 +414,14 @@ struct H2ZigbeeCommandEvent {
     uint16_t sequence = 0;
     uint8_t endpoint_id = 0;
     bool on = false;
+};
+
+struct H2ReportedEndpointState {
+    bool valid = false;
+    bool on = false;
+    uint16_t sequence = 0;
+    int64_t received_at_us = 0;
+    zigbee_mirror::FrameType source = zigbee_mirror::FrameType::StateApplied;
 };
 
 struct H2EndpointSyncResult {
@@ -551,6 +563,8 @@ QueueHandle_t g_h2_zigbee_command_queue = nullptr;
 TaskHandle_t g_h2_uart_listener_task = nullptr;
 TaskHandle_t g_h2_zigbee_command_dispatch_task = nullptr;
 TaskHandle_t g_ha_state_monitor_task = nullptr;
+std::array<H2ReportedEndpointState, 256> g_h2_reported_endpoint_states = {};
+portMUX_TYPE g_h2_reported_endpoint_state_lock = portMUX_INITIALIZER_UNLOCKED;
 httpd_handle_t g_http_server = nullptr;
 TaskHandle_t g_http_supervisor_task = nullptr;
 SemaphoreHandle_t g_auth_lock = nullptr;
@@ -4208,6 +4222,54 @@ esp_err_t h2_uart_send_zigbee_state_report(const zigbee_mirror::ZigbeeReport &re
     return err;
 }
 
+bool record_h2_reported_endpoint_state(const zigbee_mirror::Frame &frame)
+{
+    zigbee_mirror::OnOffPayload payload;
+    if (!zigbee_mirror::parse_onoff_payload(frame.payload, &payload)) {
+        ESP_LOGW(kTag,
+                 "H2 endpoint state ignored: seq=%u type=%u unsupported payload=%u bytes",
+                 frame.sequence,
+                 static_cast<unsigned>(frame.type),
+                 static_cast<unsigned>(frame.payload.size()));
+        return false;
+    }
+
+    const int64_t received_at_us = esp_timer_get_time();
+    portENTER_CRITICAL(&g_h2_reported_endpoint_state_lock);
+    H2ReportedEndpointState &state = g_h2_reported_endpoint_states[payload.endpoint_id];
+    state.valid = true;
+    state.on = payload.on;
+    state.sequence = frame.sequence;
+    state.received_at_us = received_at_us;
+    state.source = frame.type;
+    portEXIT_CRITICAL(&g_h2_reported_endpoint_state_lock);
+
+    ESP_LOGI(kTag,
+             "H2 endpoint state reported: seq=%u endpoint=%u state=%s source=%s",
+             frame.sequence,
+             static_cast<unsigned>(payload.endpoint_id),
+             payload.on ? "on" : "off",
+             frame.type == zigbee_mirror::FrameType::ZigbeeCommand ? "zigbee_command" : "state_applied");
+    return true;
+}
+
+H2ReportedEndpointState h2_reported_endpoint_state_snapshot(uint8_t endpoint_id)
+{
+    portENTER_CRITICAL(&g_h2_reported_endpoint_state_lock);
+    const H2ReportedEndpointState state = g_h2_reported_endpoint_states[endpoint_id];
+    portEXIT_CRITICAL(&g_h2_reported_endpoint_state_lock);
+    return state;
+}
+
+void clear_h2_reported_endpoint_states()
+{
+    portENTER_CRITICAL(&g_h2_reported_endpoint_state_lock);
+    for (H2ReportedEndpointState &state : g_h2_reported_endpoint_states) {
+        state.valid = false;
+    }
+    portEXIT_CRITICAL(&g_h2_reported_endpoint_state_lock);
+}
+
 void h2_uart_enqueue_zigbee_command_frame(const zigbee_mirror::Frame &frame)
 {
     zigbee_mirror::OnOffPayload payload;
@@ -4246,6 +4308,29 @@ void h2_uart_enqueue_zigbee_command_frame(const zigbee_mirror::Frame &frame)
              frame.sequence,
              static_cast<unsigned>(payload.endpoint_id),
              payload.on ? "on" : "off");
+}
+
+bool h2_uart_handle_async_frame(const zigbee_mirror::Frame &frame)
+{
+    if (frame.type == zigbee_mirror::FrameType::ZigbeeCommand) {
+        record_h2_reported_endpoint_state(frame);
+        h2_uart_enqueue_zigbee_command_frame(frame);
+        return true;
+    }
+    if (frame.type == zigbee_mirror::FrameType::StateApplied) {
+        record_h2_reported_endpoint_state(frame);
+        return true;
+    }
+    if (frame.type == zigbee_mirror::FrameType::Status) {
+        zigbee_mirror::StatusPayload status;
+        if (zigbee_mirror::parse_status_payload(frame.payload, &status) &&
+            status.code == zigbee_mirror::StatusCode::Booted) {
+            clear_h2_reported_endpoint_states();
+            ESP_LOGI(kTag, "H2 endpoint state cache cleared after H2 boot");
+            return true;
+        }
+    }
+    return false;
 }
 
 void dispatch_h2_zigbee_command_event(const H2ZigbeeCommandEvent &event)
@@ -4368,9 +4453,7 @@ void h2_uart_listener_task(void *arg)
                         continue;
                     }
 
-                    if (frame.type == zigbee_mirror::FrameType::ZigbeeCommand) {
-                        h2_uart_enqueue_zigbee_command_frame(frame);
-                    } else {
+                    if (!h2_uart_handle_async_frame(frame)) {
                         ESP_LOGW(kTag,
                                  "H2 UART async frame ignored: seq=%u type=%u payload=%u bytes",
                                  frame.sequence,
@@ -5203,8 +5286,7 @@ esp_err_t h2_uart_query_info(uint16_t sequence, uint32_t timeout_ms, H2RuntimeIn
                 out->query.last_frame_type = static_cast<uint32_t>(frame.type);
                 out->query.last_frame_payload_bytes = static_cast<uint32_t>(frame.payload.size());
             }
-            if (frame.type == zigbee_mirror::FrameType::ZigbeeCommand) {
-                h2_uart_enqueue_zigbee_command_frame(frame);
+            if (h2_uart_handle_async_frame(frame)) {
                 continue;
             }
             if (frame.sequence != sequence) {
@@ -5383,8 +5465,7 @@ esp_err_t h2_uart_wait_ota_ack(uint16_t sequence, uint8_t expected_command, uint
                 continue;
             }
 
-            if (frame.type == zigbee_mirror::FrameType::ZigbeeCommand) {
-                h2_uart_enqueue_zigbee_command_frame(frame);
+            if (h2_uart_handle_async_frame(frame)) {
                 continue;
             }
 
@@ -5457,8 +5538,7 @@ esp_err_t h2_uart_wait_status(uint16_t sequence,
                 continue;
             }
 
-            if (frame.type == zigbee_mirror::FrameType::ZigbeeCommand) {
-                h2_uart_enqueue_zigbee_command_frame(frame);
+            if (h2_uart_handle_async_frame(frame)) {
                 continue;
             }
 
@@ -5670,6 +5750,7 @@ H2EndpointSyncResult h2_uart_sync_endpoint_config(const std::vector<zigbee_mirro
              g_h2_uart.active_baud);
 
     result.attempted = true;
+    clear_h2_reported_endpoint_states();
     err = h2_uart_write_frame_bytes(frame);
     if (err != ESP_OK) {
         result.err = err;
@@ -6312,6 +6393,13 @@ bool device_mapping_controllable(const zigbee_mirror::Mapping &mapping)
            mapping.domain == zigbee_mirror::EntityDomain::Light;
 }
 
+const char *h2_reported_state_source_name(zigbee_mirror::FrameType source)
+{
+    return source == zigbee_mirror::FrameType::ZigbeeCommand
+               ? "zigbee_command"
+               : "state_applied";
+}
+
 bool ha_state_fetch_succeeded(const HaStateFetchResult &result)
 {
     return result.http.err == ESP_OK &&
@@ -6338,6 +6426,19 @@ std::string device_state_mapping_to_json(const zigbee_mirror::BridgeConfig &conf
     const bool available = state_loaded && ha_state_is_available(state_result.state);
     const bool has_on_value = state_loaded && mapping_supports_onoff_state_report(mapping);
     const bool on_value = has_on_value && zigbee_mirror::is_truthy_ha_state(state_result.state.state);
+    const bool zigbee_state_capable = device_mapping_controllable(mapping);
+    const H2ReportedEndpointState h2_state = h2_reported_endpoint_state_snapshot(mapping.endpoint_id);
+    const bool h2_reported = zigbee_state_capable && h2_state.valid;
+    const int64_t now_us = esp_timer_get_time();
+    const uint64_t h2_reported_at_ms = h2_reported && h2_state.received_at_us > 0
+                                           ? static_cast<uint64_t>(h2_state.received_at_us / 1000LL)
+                                           : 0;
+    const uint64_t h2_age_ms = h2_reported && now_us >= h2_state.received_at_us
+                                   ? static_cast<uint64_t>((now_us - h2_state.received_at_us) / 1000LL)
+                                   : 0;
+    const bool h2_stale = h2_reported && h2_age_ms > ZM_H2_STATE_STALE_AFTER_MS;
+    const bool h2_sync_known = h2_reported && !h2_stale && has_on_value;
+    const bool h2_synchronized = h2_sync_known && h2_state.on == on_value;
     const esp_err_t ha_err = attempted ? state_result.http.err : ESP_ERR_INVALID_STATE;
     const std::string ha_message = attempted
                                        ? state_result.http.message
@@ -6364,6 +6465,27 @@ std::string device_state_mapping_to_json(const zigbee_mirror::BridgeConfig &conf
     body += (state_loaded ? json_string_or_null(state_result.state.state) : "null");
     body += ",\"on\":";
     body += (has_on_value ? json_bool(on_value) : "null");
+    body += ",\"zigbee\":{\"supported\":";
+    body += json_bool(zigbee_state_capable);
+    body += ",\"reported\":";
+    body += json_bool(h2_reported);
+    body += ",\"state\":";
+    body += h2_reported ? (h2_state.on ? "\"on\"" : "\"off\"") : "null";
+    body += ",\"on\":";
+    body += h2_reported ? json_bool(h2_state.on) : "null";
+    body += ",\"sequence\":";
+    body += h2_reported ? std::to_string(h2_state.sequence) : "null";
+    body += ",\"reportedAtUptimeMs\":";
+    body += h2_reported ? std::to_string(h2_reported_at_ms) : "null";
+    body += ",\"ageMs\":";
+    body += h2_reported ? std::to_string(h2_age_ms) : "null";
+    body += ",\"stale\":";
+    body += h2_reported ? json_bool(h2_stale) : "null";
+    body += ",\"synchronized\":";
+    body += h2_sync_known ? json_bool(h2_synchronized) : "null";
+    body += ",\"source\":";
+    body += h2_reported ? std::string("\"") + h2_reported_state_source_name(h2_state.source) + "\"" : "null";
+    body += "}";
     body += ",\"ha\":{\"configured\":";
     body += json_bool(ha_configured);
     body += ",\"attempted\":";
