@@ -119,6 +119,7 @@ constexpr const char *kBridgeConfigHaTlsModeKey = "ha_tls";
 constexpr const char *kBridgeConfigHaWebSocketTlsModeKey = "ha_ws_tls";
 constexpr const char *kBridgeConfigHaCaCertPemKey = "ha_ca_pem";
 constexpr const char *kBridgeConfigHaSkipCnKey = "ha_skip_cn";
+constexpr const char *kBridgeConfigSetupCompletedKey = "setup_complete";
 constexpr const char *kBridgeConfigMappingsKey = "mappings";
 constexpr const char *kUsbModeNvsNamespace = "p4_usb";
 constexpr const char *kUsbModeNvsKey = "mode";
@@ -1199,6 +1200,11 @@ esp_err_t save_bridge_config(const zigbee_mirror::BridgeConfig &config)
                          config.home_assistant.skip_cert_common_name_check ? 1 : 0);
     }
     if (err == ESP_OK) {
+        err = nvs_set_u8(handle,
+                         kBridgeConfigSetupCompletedKey,
+                         config.setup_completed ? 1 : 0);
+    }
+    if (err == ESP_OK) {
         const std::string mappings_json = zigbee_mirror::mappings_to_json(config.mappings);
         err = nvs_set_str(handle, kBridgeConfigMappingsKey, mappings_json.c_str());
     }
@@ -1260,6 +1266,9 @@ zigbee_mirror::BridgeConfig read_bridge_config()
     config.home_assistant.skip_cert_common_name_check = read_nvs_bool(kBridgeConfigNvsNamespace,
                                                                       kBridgeConfigHaSkipCnKey,
                                                                       false);
+    config.setup_completed = read_nvs_bool(kBridgeConfigNvsNamespace,
+                                           kBridgeConfigSetupCompletedKey,
+                                           false);
 
     bool mappings_found = false;
     const std::string mappings_json = read_nvs_string(kBridgeConfigNvsNamespace,
@@ -1279,11 +1288,6 @@ zigbee_mirror::BridgeConfig read_bridge_config()
     return config;
 }
 
-bool bridge_setup_required(const zigbee_mirror::BridgeConfig &config)
-{
-    return config.home_assistant.url.empty() || !config.home_assistant.token_configured;
-}
-
 bool ha_config_ready(const zigbee_mirror::BridgeConfig &config)
 {
     return !config.home_assistant.url.empty() && !config.home_assistant.token.empty();
@@ -1292,7 +1296,7 @@ bool ha_config_ready(const zigbee_mirror::BridgeConfig &config)
 std::string bridge_config_response_json(const zigbee_mirror::BridgeConfig &config)
 {
     return std::string("{\"setupRequired\":") +
-           (bridge_setup_required(config) ? "true" : "false") +
+           (zigbee_mirror::setup_required(config) ? "true" : "false") +
            ",\"config\":" + zigbee_mirror::config_to_redacted_json(config) + "}";
 }
 
@@ -7263,8 +7267,9 @@ esp_err_t config_put_handler(httpd_req_t *req)
     }
 
     ESP_LOGI(kTag,
-             "bridge config saved: device=%s ha_url=%s ha_connect=%s token=%s tls=%s ws_tls=%s ca=%s mappings=%u",
+             "bridge config saved: device=%s setup=%s ha_url=%s ha_connect=%s token=%s tls=%s ws_tls=%s ca=%s mappings=%u",
              config.device_name.c_str(),
+             config.setup_completed ? "complete" : "required",
              config.home_assistant.url.empty() ? "(empty)" : "(configured)",
              config.home_assistant.connect_address.empty() ? "(empty)" : "(configured)",
              config.home_assistant.token_configured ? "configured" : "missing",

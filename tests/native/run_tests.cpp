@@ -297,6 +297,7 @@ void test_config_json_redaction()
 
     BridgeConfig config;
     config.device_name = "Mirror \"A\"";
+    config.setup_completed = true;
     config.home_assistant.url = "http://homeassistant.local:8123";
     config.home_assistant.token = "secret-token";
     config.home_assistant.token_configured = true;
@@ -306,6 +307,7 @@ void test_config_json_redaction()
 
     const std::string json = config_to_redacted_json(config);
     expect(json.find("Mirror \\\"A\\\"") != std::string::npos, "device name is JSON escaped");
+    expect(json.find("setupCompleted\":true") != std::string::npos, "setup completion is serialized");
     expect(json.find("tokenConfigured\":true") != std::string::npos, "token configured flag is present");
     expect(json.find("tlsMode\":\"system\"") != std::string::npos, "TLS mode is serialized");
     expect(json.find("webSocketTlsMode\":\"inherit\"") != std::string::npos, "WebSocket TLS mode is serialized");
@@ -320,6 +322,7 @@ void test_config_json_redaction()
     config.home_assistant.ca_cert_configured = true;
     const std::string backup_json = config_to_backup_json(config);
     expect(backup_json.find("secret-token") != std::string::npos, "backup JSON includes HA token");
+    expect(backup_json.find("setupCompleted\":true") != std::string::npos, "backup JSON includes setup completion");
     expect(backup_json.find("webSocketTlsMode\":\"custom_ca\"") != std::string::npos, "backup JSON includes WebSocket TLS mode");
     expect(backup_json.find("caCertPem") != std::string::npos, "backup JSON includes custom CA field");
     expect(backup_json.find("BEGIN CERTIFICATE") != std::string::npos, "backup JSON includes custom CA value");
@@ -330,6 +333,7 @@ void test_config_json_parsing()
     using namespace zigbee_mirror;
 
     BridgeConfig config;
+    config.setup_completed = true;
     config.home_assistant.token = "old-token";
     config.home_assistant.token_configured = true;
 
@@ -348,6 +352,7 @@ void test_config_json_parsing()
 
     expect(apply_bridge_config_json(json, &config, &error), "config JSON parses");
     expect(config.device_name == "Mirror B", "device name is parsed");
+    expect(config.setup_completed, "omitted setup completion preserves the stored value");
     expect(config.home_assistant.url == "https://ha.local:8123", "HA URL is parsed");
     expect(config.home_assistant.connect_address == "192.168.1.50", "HA connect address is parsed");
     expect(config.home_assistant.token == "new-token", "HA token is parsed for storage");
@@ -359,6 +364,21 @@ void test_config_json_parsing()
     expect(config.home_assistant.skip_cert_common_name_check, "HA hostname check override is parsed");
     expect(config.mappings.size() == 2, "config mappings parse");
     expect(config.mappings[1].sensor_kind == SensorKind::Temperature, "sensor kind parses");
+
+    expect(apply_bridge_config_json("{\"setupCompleted\":false}", &config, &error),
+           "setup completion can be cleared");
+    expect(!config.setup_completed, "setup completion clear is applied");
+    expect(apply_bridge_config_json("{\"setupCompleted\":true}", &config, &error),
+           "setup completion can be set");
+    expect(config.setup_completed, "setup completion is applied");
+    expect(!apply_bridge_config_json("{\"setupCompleted\":\"yes\"}", &config, &error),
+           "setup completion rejects non-boolean values");
+
+    expect(setup_required(BridgeConfig{}), "new bridge configuration requires setup");
+    expect(!setup_required(config), "completed setup with HA credentials is ready");
+    config.home_assistant.url.clear();
+    expect(setup_required(config), "completed setup still requires a Home Assistant URL");
+    config.home_assistant.url = "https://ha.local:8123";
 
     expect(apply_bridge_config_json("{\"ha\":{\"tokenConfigured\":false}}", &config, &error),
            "token can be cleared through tokenConfigured false");

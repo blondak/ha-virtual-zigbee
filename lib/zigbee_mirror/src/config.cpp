@@ -713,6 +713,7 @@ std::string config_to_redacted_json(const BridgeConfig &config)
 {
     std::ostringstream out;
     out << "{\"deviceName\":\"" << json_escape(config.device_name) << "\""
+        << ",\"setupCompleted\":" << (config.setup_completed ? "true" : "false")
         << ",\"ha\":{\"url\":\"" << json_escape(config.home_assistant.url) << "\""
         << ",\"connectAddress\":\"" << json_escape(config.home_assistant.connect_address) << "\""
         << ",\"tokenConfigured\":"
@@ -734,6 +735,7 @@ std::string config_to_backup_json(const BridgeConfig &config)
 {
     std::ostringstream out;
     out << "{\"deviceName\":\"" << json_escape(config.device_name) << "\""
+        << ",\"setupCompleted\":" << (config.setup_completed ? "true" : "false")
         << ",\"ha\":{\"url\":\"" << json_escape(config.home_assistant.url) << "\""
         << ",\"connectAddress\":\"" << json_escape(config.home_assistant.connect_address) << "\""
         << ",\"token\":\"" << json_escape(config.home_assistant.token) << "\""
@@ -750,6 +752,13 @@ std::string config_to_backup_json(const BridgeConfig &config)
         << ",\"mappings\":" << mappings_to_json(config.mappings)
         << "}";
     return out.str();
+}
+
+bool setup_required(const BridgeConfig &config)
+{
+    const bool token_configured = config.home_assistant.token_configured ||
+                                  !config.home_assistant.token.empty();
+    return !config.setup_completed || config.home_assistant.url.empty() || !token_configured;
 }
 
 bool apply_bridge_config_json(const std::string &json, BridgeConfig *config, std::string *error)
@@ -776,6 +785,16 @@ bool apply_bridge_config_json(const std::string &json, BridgeConfig *config, std
     }
     if (device_name_present) {
         config->device_name = device_name;
+    }
+
+    bool setup_completed = false;
+    bool setup_completed_present = false;
+    if (!bool_field(root, "setupCompleted", &setup_completed, &setup_completed_present)) {
+        set_error(error, "setupCompleted must be a boolean");
+        return false;
+    }
+    if (setup_completed_present) {
+        config->setup_completed = setup_completed;
     }
 
     const JsonValue *ha = object_field(root, "ha");

@@ -21,6 +21,7 @@ const apiPayloads = {
   '/api/config': {
     setupRequired: false,
     config: {
+      setupCompleted: true,
       ha: {
         tokenConfigured: true,
       },

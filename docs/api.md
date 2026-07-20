@@ -32,12 +32,15 @@ endpoints also require the `X-CSRF-Token` value returned by setup/login/status.
 
 `/api/config` persists the local bridge configuration in P4 NVS. Responses use
 the shape `{"setupRequired":bool,"config":{...}}`; the Home Assistant token is
-write-only and is returned only as `ha.tokenConfigured`. `PUT /api/config`
-accepts partial updates:
+write-only and is returned only as `ha.tokenConfigured`. `config.setupCompleted`
+records that the first-run wizard reached its final step. `setupRequired` remains
+true until this flag is set and the Home Assistant URL and token are configured.
+`PUT /api/config` accepts partial updates:
 
 ```json
 {
   "deviceName": "Zigbee Mirror",
+  "setupCompleted": true,
   "ha": {
     "url": "http://homeassistant.local:8123",
     "connectAddress": "192.168.1.50",
@@ -48,6 +51,10 @@ accepts partial updates:
   }
 }
 ```
+
+If `setupCompleted` is omitted, the stored value is preserved. Installations and
+backups created before this field was introduced default to `false`; the web UI
+can explicitly mark an upgraded, already configured installation as complete.
 
 If `ha.token` is omitted, the stored token is preserved. Sending
 `{"ha":{"tokenConfigured":false}}` clears it.
