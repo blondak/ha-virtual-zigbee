@@ -1,8 +1,9 @@
 <script setup>
-import { computed } from 'vue'
-import { Activity, CircleAlert, CircleCheck, Power, PowerOff, RefreshCw, Waypoints } from '@lucide/vue'
+import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { Activity, CircleAlert, CircleCheck, Power, PowerOff } from '@lucide/vue'
+import BridgeStatusList from '../components/ui/BridgeStatusList.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
-import StatusSummaryCard from '../components/ui/StatusSummaryCard.vue'
 import { useBridgeStatus } from '../composables/useBridgeStatus'
 import { toneColor } from '../utils/vuetifyTone'
 
@@ -46,61 +47,66 @@ const props = defineProps({
 })
 
 const emit = defineEmits({
+  navigate: (id) => typeof id === 'string' && id.length > 0,
   refresh: null,
   setState: (payload) => Boolean(payload?.entityId && payload?.state),
 })
 
+const { t } = useI18n({ useScope: 'global' })
+const expandedDevice = ref(null)
 const devices = computed(() => (Array.isArray(props.deviceStates?.devices) ? props.deviceStates.devices : []))
 const mappedCount = computed(() => props.deviceStates?.count ?? props.config?.config?.mappings?.length ?? 0)
 const haConfigured = computed(() => Boolean(props.deviceStates?.haConfigured ?? props.config?.config?.ha?.tokenConfigured))
 const availableCount = computed(() => devices.value.filter((device) => device.available).length)
 const unavailableCount = computed(() => Math.max(devices.value.length - availableCount.value, 0))
+const sortedDevices = computed(() => [...devices.value].sort((left, right) => {
+  const attentionDifference = attentionRank(left) - attentionRank(right)
+  if (attentionDifference !== 0) {
+    return attentionDifference
+  }
+  return String(left.name || left.entityId).localeCompare(String(right.name || right.entityId))
+}))
 const listSubtitle = computed(() => {
   if (devices.value.length === 0) {
-    return 'No runtime rows loaded'
+    return t('devices.list.noRows')
   }
-  return `${devices.value.length} runtime ${devices.value.length === 1 ? 'row' : 'rows'} from Home Assistant`
+  if (unavailableCount.value > 0) {
+    return t('devices.list.summaryAttention', {
+      available: availableCount.value,
+      count: devices.value.length,
+      unavailable: unavailableCount.value,
+    })
+  }
+  return t('devices.list.summary', { available: availableCount.value, count: devices.value.length })
 })
 
 const { statusItems: bridgeStatusItems } = useBridgeStatus(props)
-const summaryItems = computed(() => [
-  ...bridgeStatusItems.value.filter((item) => ['ha', 'h2', 'zigbee'].includes(item.id)),
-  {
-    id: 'mapped',
-    label: 'Mapped devices',
-    value: String(mappedCount.value),
-    detail: `${devices.value.length} loaded`,
-    tone: mappedCount.value > 0 ? 'success' : 'warning',
-    status: mappedCount.value > 0 ? 'Mapped' : 'Empty',
-    icon: Waypoints,
-    progress: mappedCount.value > 0 ? 100 : 34,
-  },
-  {
-    id: 'available',
-    label: 'Available',
-    value: `${availableCount.value}/${mappedCount.value || devices.value.length || 0}`,
-    detail: unavailableCount.value > 0 ? `${unavailableCount.value} unavailable` : 'all loaded devices',
-    tone: availableCount.value > 0 ? 'success' : mappedCount.value > 0 ? 'warning' : 'neutral',
-    status: availableCount.value > 0 ? 'Online' : 'Waiting',
-    icon: Activity,
-    progress: mappedCount.value > 0 ? Math.round((availableCount.value / mappedCount.value) * 100) : devices.value.length > 0 ? 100 : 38,
-  },
-])
+const deviceBridgeStatusItems = computed(() => bridgeStatusItems.value.filter((item) => ['ha', 'h2', 'zigbee'].includes(item.id)))
+
+function attentionRank(device) {
+  if (!device?.ha?.ok) {
+    return 0
+  }
+  if (!device.available) {
+    return 1
+  }
+  return 2
+}
 
 function stateLabel(device) {
   if (!device?.ha?.ok) {
-    return 'unknown'
+    return t('devices.state.unknown')
   }
   if (!device.available) {
-    return device.state || 'unavailable'
+    return device.state || t('devices.state.unavailable')
   }
   if (device.on === true) {
-    return 'on'
+    return t('devices.state.on')
   }
   if (device.on === false) {
-    return 'off'
+    return t('devices.state.off')
   }
-  return device.state || 'available'
+  return device.state || t('devices.state.available')
 }
 
 function stateTone(device) {
@@ -111,47 +117,27 @@ function stateTone(device) {
 }
 
 function stateIcon(device) {
-  return stateTone(device) === 'success' ? CircleCheck : CircleAlert
+  return device?.ha?.ok && device.available ? CircleCheck : CircleAlert
 }
 
 function deviceTypeLabel(device) {
-  return device?.domain ? `${device.domain} entity` : 'Home Assistant entity'
+  return t(`devices.domains.${device?.domain}`, t('devices.domains.entity'))
 }
 
 function availabilityLabel(device) {
   if (!device?.ha?.ok) {
-    return device?.ha?.err ? `HA error: ${device.ha.err}` : 'HA state unknown'
+    return device?.ha?.err ? t('devices.availability.haError') : t('devices.availability.unknown')
   }
-  return device.available ? 'Available for mirroring' : 'Unavailable in Home Assistant'
-}
-
-function zigbeeValueLabel(device) {
-  if (device?.on === true) {
-    return 'on'
-  }
-  if (device?.on === false) {
-    return 'off'
-  }
-  return '-'
+  return device.available ? t('devices.availability.available') : t('devices.availability.unavailable')
 }
 
 function deviceDetailItems(device) {
   return [
-    { label: 'HA state', value: device.state ?? '-' },
-    { label: 'Zigbee value', value: zigbeeValueLabel(device) },
-    { label: 'Capability', value: device.controllable ? 'control' : 'read only' },
-    { label: 'HA result', value: device.ha?.ok ? 'ok' : device.ha?.err ?? 'unknown' },
+    { label: t('devices.details.entityId'), value: device.entityId ?? '-' },
+    { label: t('devices.details.endpoint'), value: device.endpointId ?? '-' },
+    { label: t('devices.details.capability'), value: device.controllable ? t('devices.details.control') : t('devices.details.readOnly') },
+    { label: t('devices.details.haResult'), value: device.ha?.ok ? t('devices.details.ok') : device.ha?.err ?? t('devices.state.unknown') },
   ]
-}
-
-function deviceProgress(device) {
-  if (!device?.ha?.ok || !device.available) {
-    return 36
-  }
-  if (device.on === true || device.on === false) {
-    return 100
-  }
-  return 72
 }
 
 function commandBusy(device) {
@@ -177,139 +163,153 @@ function sendState(device, state) {
     state,
   })
 }
-
-function toneCssColor(tone) {
-  return `rgb(var(--v-theme-${toneColor(tone)}))`
-}
 </script>
 
 <template>
   <div class="page-stack">
-    <PageHeader title="Devices" subtitle="Runtime state for mapped Home Assistant entities">
-      <template #actions>
-        <v-btn variant="outlined" size="small" :disabled="loading" :loading="loading" @click="$emit('refresh')">
-          <template #prepend>
-            <RefreshCw :size="16" :class="{ 'is-spinning': loading }" />
-          </template>
-          Refresh
+    <PageHeader :title="t('devices.title')" :subtitle="t('devices.subtitle')" />
+
+    <v-alert v-if="error" :title="t('devices.errors.loadTitle')" :text="error" type="error" variant="tonal" role="alert">
+      <template #append>
+        <v-btn variant="text" :loading="loading" :disabled="loading" @click="$emit('refresh')">
+          {{ t('devices.actions.retry') }}
         </v-btn>
       </template>
-    </PageHeader>
+    </v-alert>
+    <v-alert
+      v-if="commandError"
+      :title="t('devices.errors.commandTitle')"
+      :text="commandError"
+      type="error"
+      variant="tonal"
+      role="alert"
+    />
 
-    <div v-if="loading && !deviceStates" class="state-block state-block--loading" role="status" aria-live="polite">
-      <v-progress-circular color="primary" indeterminate size="22" width="3" aria-hidden="true" />
-      <span>Loading device states</span>
-    </div>
-    <v-alert v-if="error" title="Device state load failed" :text="error" type="error" role="alert" />
-    <v-alert v-if="commandError" title="Device command failed" :text="commandError" type="error" role="alert" />
-    <v-row dense tag="section" aria-label="Device summary">
-      <v-col v-for="item in summaryItems" :key="item.id" cols="12" sm="6" lg="3">
-        <StatusSummaryCard :item="item" />
-      </v-col>
-    </v-row>
+    <v-card>
+      <v-card-item>
+        <v-card-title>{{ t('devices.bridgeStatus') }}</v-card-title>
+      </v-card-item>
+      <BridgeStatusList :items="deviceBridgeStatusItems" :aria-label="t('devices.bridgeStatus')" />
+    </v-card>
 
-    <v-card class="panel-card devices-panel">
+    <v-card>
       <v-card-item>
         <template #prepend>
           <v-avatar color="primary" variant="tonal" size="42">
             <Activity :size="22" />
           </v-avatar>
         </template>
-        <v-card-title>Mapped Device States</v-card-title>
+        <v-card-title>{{ t('devices.list.title') }}</v-card-title>
         <v-card-subtitle>{{ listSubtitle }}</v-card-subtitle>
         <template #append>
-          <v-chip size="small" :color="loading ? 'secondary' : 'success'" variant="tonal">
-            {{ loading ? 'Refreshing' : 'Live state' }}
+          <v-chip size="small" variant="tonal">
+            {{ t('devices.list.mapped', { count: mappedCount }) }}
           </v-chip>
         </template>
       </v-card-item>
-      <v-card-text>
-        <v-alert
-          v-if="!loading && devices.length === 0"
-          type="info"
-          title="No mapped devices"
-          text="Add mappings before device state can be shown here."
+
+      <v-card-text class="pt-0">
+        <v-skeleton-loader
+          v-if="loading && !deviceStates"
+          type="list-item-avatar-two-line@3"
+          :aria-label="t('devices.loading')"
         />
 
-        <div v-else class="device-state-list">
-          <article
-            v-for="device in devices"
-            :key="device.entityId"
-            class="device-state-row device-state-card"
-            :style="{
-              '--device-status-color': toneCssColor(stateTone(device)),
-              '--device-progress': `${deviceProgress(device)}%`,
-            }"
-          >
-            <div class="device-state-card__header">
-              <div class="device-state-card__identity">
-                <div class="device-state-card__eyebrow">
-                  <v-chip size="x-small" color="secondary" variant="tonal">Endpoint {{ device.endpointId }}</v-chip>
-                  <span>{{ deviceTypeLabel(device) }}</span>
+        <v-empty-state
+          v-else-if="devices.length === 0"
+          :title="t('devices.empty.title')"
+          :text="mappedCount === 0 ? t('devices.empty.noMappings') : t('devices.empty.noStates')"
+        >
+          <template #actions>
+            <v-btn v-if="mappedCount === 0" color="primary" variant="flat" @click="$emit('navigate', 'mappings')">
+              {{ t('devices.actions.openMappings') }}
+            </v-btn>
+            <v-btn v-else variant="outlined" :loading="loading" :disabled="loading" @click="$emit('refresh')">
+              {{ t('devices.actions.retry') }}
+            </v-btn>
+          </template>
+        </v-empty-state>
+
+        <v-expansion-panels v-else v-model="expandedDevice" variant="accordion">
+          <v-expansion-panel v-for="device in sortedDevices" :key="device.entityId" :value="device.entityId">
+            <v-expansion-panel-title>
+              <v-list-item
+                class="pa-0 flex-grow-1"
+                :title="device.name || device.entityId"
+                :subtitle="`${deviceTypeLabel(device)} · ${availabilityLabel(device)}`"
+              >
+                <template #prepend>
+                  <v-avatar :color="toneColor(stateTone(device))" variant="tonal" size="36">
+                    <component :is="stateIcon(device)" :size="19" aria-hidden="true" />
+                  </v-avatar>
+                </template>
+                <template #append>
+                  <v-chip :color="toneColor(stateTone(device))" size="small" variant="tonal">
+                    {{ stateLabel(device) }}
+                  </v-chip>
+                </template>
+              </v-list-item>
+            </v-expansion-panel-title>
+
+            <v-expansion-panel-text>
+              <v-list density="compact" lines="two">
+                <v-list-item v-for="item in deviceDetailItems(device)" :key="item.label" :title="item.label" :subtitle="String(item.value)" />
+              </v-list>
+
+              <v-alert
+                v-if="device.ha?.message && !device.ha.ok"
+                class="mt-3"
+                type="warning"
+                variant="tonal"
+                :text="device.ha.message"
+              />
+
+              <v-divider class="my-4" />
+              <div class="d-flex flex-wrap align-center ga-3">
+                <div class="mr-auto">
+                  <div class="text-subtitle-2">{{ t('devices.control.title') }}</div>
+                  <div class="text-body-2 text-medium-emphasis">{{ t('devices.control.homeAssistant') }}</div>
                 </div>
-                <strong>{{ device.name || device.entityId }}</strong>
-                <p>{{ device.entityId }}</p>
-              </div>
 
-              <div class="device-state-card__state">
-                <component :is="stateIcon(device)" :size="22" aria-hidden="true" />
-                <v-chip size="small" :color="toneColor(stateTone(device))">{{ stateLabel(device) }}</v-chip>
-              </div>
-            </div>
-
-            <div class="device-state-card__bar" aria-hidden="true">
-              <span></span>
-            </div>
-
-            <div class="device-state-row__details">
-              <div v-for="item in deviceDetailItems(device)" :key="item.label">
-                <span>{{ item.label }}</span>
-                <strong>{{ item.value }}</strong>
-              </div>
-            </div>
-
-            <div class="device-state-card__footer">
-              <span class="device-state-card__availability">{{ availabilityLabel(device) }}</span>
-
-              <div class="device-state-row__actions">
                 <template v-if="device.controllable">
-                  <v-btn
+                  <v-progress-circular
+                    v-if="commandBusy(device)"
                     color="primary"
-                    variant="flat"
+                    indeterminate
+                    size="22"
+                    width="3"
+                    :aria-label="t('devices.control.sending')"
+                  />
+                  <v-btn
+                    variant="outlined"
                     size="small"
-                    :aria-label="`Turn on ${device.name || device.entityId}`"
+                    :aria-label="t('devices.control.turnOn', { name: device.name || device.entityId })"
                     :disabled="!canSendCommand(device, 'on')"
-                    :loading="commandBusy(device)"
                     @click="sendState(device, 'on')"
                   >
                     <template #prepend>
                       <Power :size="16" />
                     </template>
-                    On
+                    {{ t('devices.control.on') }}
                   </v-btn>
                   <v-btn
                     variant="outlined"
                     size="small"
-                    :aria-label="`Turn off ${device.name || device.entityId}`"
+                    :aria-label="t('devices.control.turnOff', { name: device.name || device.entityId })"
                     :disabled="!canSendCommand(device, 'off')"
-                    :loading="commandBusy(device)"
                     @click="sendState(device, 'off')"
                   >
                     <template #prepend>
                       <PowerOff :size="16" />
                     </template>
-                    Off
+                    {{ t('devices.control.off') }}
                   </v-btn>
                 </template>
-                <v-chip v-else size="small" color="secondary" variant="tonal">read only</v-chip>
+                <v-chip v-else size="small" variant="tonal">{{ t('devices.details.readOnly') }}</v-chip>
               </div>
-            </div>
-
-            <p v-if="device.ha?.message && !device.ha.ok" class="device-state-row__message">
-              {{ device.ha.message }}
-            </p>
-          </article>
-        </div>
+            </v-expansion-panel-text>
+          </v-expansion-panel>
+        </v-expansion-panels>
       </v-card-text>
     </v-card>
   </div>

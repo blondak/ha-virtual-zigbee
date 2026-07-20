@@ -1,7 +1,9 @@
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Home, LoaderCircle, RadioTower, Server } from '@lucide/vue'
 
 export function useBridgeStatus(props) {
+  const { t } = useI18n({ useScope: 'global' })
   const mappings = computed(() => props.config?.config?.mappings ?? [])
   const setupRequired = computed(() => props.config?.setupRequired === true)
   const haConfigured = computed(() => Boolean(props.config?.config?.ha?.tokenConfigured))
@@ -15,70 +17,68 @@ export function useBridgeStatus(props) {
 
   const zigbeeStatusLabel = computed(() => {
     if (!h2Reachable.value) {
-      return props.health?.zigbeeLink ?? 'unknown'
+      return t('bridgeStatus.values.unknown')
     }
     if (h2Zigbee.value.joined) {
-      return 'connected'
+      return t('bridgeStatus.values.connected')
     }
     if (h2Zigbee.value.pairingActive || h2Zigbee.value.pairingRequested) {
-      return 'pairing'
+      return t('bridgeStatus.values.pairing')
     }
     if (h2Zigbee.value.restartRequired) {
-      return 'restart required'
+      return t('bridgeStatus.values.restartRequired')
     }
     if (h2Zigbee.value.waitingForConfig) {
-      return 'waiting for mapping'
+      return t('bridgeStatus.values.waitingForMapping')
     }
     if (h2Zigbee.value.started) {
-      return 'ready to pair'
+      return t('bridgeStatus.values.readyToPair')
     }
-    return 'not started'
+    return t('bridgeStatus.values.notStarted')
   })
 
   const statusItems = computed(() => [
     {
       id: 'p4',
-      label: 'P4 host',
-      value: props.health?.ok ? 'Online' : 'Unknown',
+      label: t('bridgeStatus.labels.p4'),
+      value: props.health?.ok ? t('bridgeStatus.values.online') : t('bridgeStatus.values.unknown'),
       detail: p4Version.value,
       tone: props.health?.ok ? 'success' : 'neutral',
-      status: props.health?.ok ? 'Online' : 'Unknown',
       icon: Server,
-      progress: props.health?.ok ? 100 : 38,
     },
     {
       id: 'ha',
-      label: 'Home Assistant',
-      value: haConnected.value ? 'Connected' : haConfigured.value ? 'Configured' : 'Not configured',
-      detail: props.health?.ha ?? 'unknown',
+      label: t('bridgeStatus.labels.ha'),
+      value: haConnected.value
+        ? t('bridgeStatus.values.connected')
+        : haConfigured.value
+          ? t('bridgeStatus.values.configured')
+          : t('bridgeStatus.values.notConfigured'),
+      detail: haConfigured.value ? t('bridgeStatus.details.haConfigured') : t('bridgeStatus.details.haMissing'),
       tone: haConnected.value ? 'success' : 'warning',
-      status: haConnected.value ? 'Active' : haConfigured.value ? 'Configured' : 'Missing',
       icon: Home,
-      progress: haConnected.value ? 100 : haConfigured.value ? 68 : 34,
     },
     {
       id: 'h2',
-      label: 'H2 radio',
-      value: h2Reachable.value ? 'Online' : h2RestartPending.value ? 'Restart pending' : 'Offline',
-      detail: h2Reachable.value ? h2Version.value : props.h2Status?.message ?? props.h2Link?.transport ?? 'unknown',
+      label: t('bridgeStatus.labels.h2'),
+      value: h2Reachable.value
+        ? t('bridgeStatus.values.online')
+        : h2RestartPending.value
+          ? t('bridgeStatus.values.restartPending')
+          : t('bridgeStatus.values.offline'),
+      detail: h2Reachable.value
+        ? h2Version.value
+        : props.h2Status?.message ?? props.h2Link?.transport ?? t('bridgeStatus.values.unknown'),
       tone: h2Reachable.value ? 'success' : 'warning',
-      status: h2Reachable.value ? 'Active' : h2RestartPending.value ? 'Restart' : 'Offline',
       icon: RadioTower,
-      progress: h2Reachable.value ? 100 : h2RestartPending.value ? 62 : 34,
     },
     {
       id: 'zigbee',
-      label: 'Zigbee',
+      label: t('bridgeStatus.labels.zigbee'),
       value: zigbeeStatusLabel.value,
-      detail: `${mappings.value.length} mappings`,
+      detail: t('bridgeStatus.mappings', { count: mappings.value.length }),
       tone: zigbeeConnected.value ? 'success' : 'warning',
-      status: zigbeeConnected.value ? 'Active' : 'Attention',
       icon: LoaderCircle,
-      progress: zigbeeConnected.value
-        ? 100
-        : h2Zigbee.value.pairingActive || h2Zigbee.value.pairingRequested
-          ? 70
-          : 40,
     },
   ])
 

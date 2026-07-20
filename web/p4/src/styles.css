@@ -46,11 +46,9 @@ dl {
 }
 
 .auth-panel__brand,
-.next-action > div,
 .action-panel > div,
 .setup-step > div,
 .readiness-item,
-.device-state-row__main > div,
 .usb-device-row__main > div,
 .zigbee-scan-row__main > div,
 .selected-file,
@@ -69,8 +67,6 @@ dl {
 .usb-detail-grid span,
 .h2-detail-grid span,
 .setup-step > div span,
-.device-state-row__main span,
-.device-state-row__details span,
 .usb-device-meta dt,
 .zigbee-scan-meta dt,
 .selected-file span,
@@ -86,8 +82,6 @@ dl {
 .usb-detail-grid span,
 .h2-detail-grid span,
 .setup-step > div span,
-.device-state-row__main span,
-.device-state-row__details span,
 .usb-device-meta dt,
 .zigbee-scan-meta dt,
 .upload-timing-grid span {
@@ -119,8 +113,7 @@ dl {
 .mode-status-row,
 .usb-action-row,
 .button-row,
-.stage-list,
-.device-state-row__actions {
+.stage-list {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -193,7 +186,6 @@ dl {
 }
 
 .page-stack,
-.device-state-list,
 .usb-device-list,
 .zigbee-scan-list,
 .setup-timeline,
@@ -211,10 +203,8 @@ dl {
 }
 
 .update-notice,
-.next-action,
 .action-panel,
 .setup-step,
-.device-state-row__main,
 .usb-device-row__main,
 .zigbee-scan-row__main {
   display: flex;
@@ -228,8 +218,6 @@ dl {
 .summary-tile,
 .state-block,
 .setup-step,
-.device-state-row,
-.device-state-row__details > div,
 .usb-device-row,
 .zigbee-scan-row,
 .form-section,
@@ -245,7 +233,6 @@ dl {
 .update-notice,
 .readiness-item,
 .setup-step,
-.device-state-row,
 .usb-device-row,
 .zigbee-scan-row,
 .form-section,
@@ -282,151 +269,13 @@ dl {
   justify-self: start;
 }
 
-.dashboard-summary-card {
-  display: grid;
-  min-height: 154px;
-  align-content: space-between;
-  gap: 16px;
-  padding: 22px;
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: var(--app-card-radius);
-  box-shadow: var(--app-card-shadow);
-}
-
-.dashboard-summary-card__header {
-  display: flex;
-  min-width: 0;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.dashboard-summary-card__copy {
-  display: grid;
-  min-width: 0;
-  gap: 10px;
-}
-
-.dashboard-summary-card__copy span,
-.dashboard-summary-card__copy small,
-.dashboard-runtime-column span {
-  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
-  line-height: 1.35;
-}
-
-.dashboard-summary-card__copy strong {
-  overflow-wrap: anywhere;
-  font-size: 1.5rem;
-  font-weight: 500;
-  line-height: 1.12;
-}
-
-.dashboard-summary-card__icon {
-  flex: 0 0 auto;
-  color: rgb(var(--v-theme-primary));
-}
-
-.dashboard-summary-card__bar {
-  height: 6px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: rgba(var(--v-theme-on-surface), 0.08);
-}
-
-.dashboard-summary-card__bar span {
-  display: block;
-  width: var(--dashboard-progress);
-  height: 100%;
-  border-radius: inherit;
-  background: var(--dashboard-status-color);
-}
-
-.dashboard-summary-card__status {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--dashboard-status-color);
-  font-size: 0.8rem;
-  text-transform: uppercase;
-}
-
-.dashboard-summary-card__status span {
-  width: 9px;
-  height: 9px;
-  flex: 0 0 9px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.dashboard-action-chip {
-  justify-self: start;
-}
-
-.next-action > div:first-child {
-  gap: 8px;
-  padding-block: 4px;
-}
-
-.next-action > div:first-child strong {
-  font-size: 1.1rem;
-  font-weight: 500;
-  line-height: 1.3;
-}
-
-.next-action > div:first-child p {
-  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
-  line-height: 1.45;
-}
-
-.dashboard-action-side {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.dashboard-runtime-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.dashboard-runtime-column {
-  display: grid;
-  min-width: 0;
-  gap: 24px;
-  padding-inline: 12px 32px;
-}
-
-.dashboard-runtime-column + .dashboard-runtime-column {
-  border-left: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  padding-left: 32px;
-}
-
-.dashboard-runtime-column div {
-  display: grid;
-  min-width: 0;
-  gap: 6px;
-}
-
-.dashboard-runtime-column strong {
-  overflow-wrap: anywhere;
-  font-weight: 600;
-  line-height: 1.3;
-}
-
 .readiness-item,
 .selected-file,
 .upload-timing-grid div,
 .detail-grid > div,
 .usb-detail-grid > div,
-.h2-detail-grid > div,
-.device-state-row__details > div {
+.h2-detail-grid > div {
   gap: 4px;
-}
-
-.summary-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
 }
 
 .workflow-grid,
@@ -450,8 +299,7 @@ dl {
 
 .detail-grid > div,
 .usb-detail-grid > div,
-.h2-detail-grid > div,
-.device-state-row__details > div {
+.h2-detail-grid > div {
   display: grid;
   gap: 6px;
   border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
@@ -502,7 +350,6 @@ dl {
 }
 
 .panel-card:hover,
-.dashboard-summary-card:hover,
 .summary-tile:hover {
   box-shadow: var(--app-card-shadow-strong);
 }
@@ -527,8 +374,7 @@ dl {
 .button-row,
 .usb-action-row,
 .mode-status-row,
-.stage-list,
-.device-state-row__actions {
+.stage-list {
   flex-wrap: wrap;
 }
 
@@ -543,137 +389,8 @@ dl {
 }
 
 .state-block--error,
-.usb-device-error,
-.device-state-row__message {
+.usb-device-error {
   color: rgb(var(--v-theme-error));
-}
-
-.devices-panel .v-card-item {
-  align-items: center;
-}
-
-.device-state-row.device-state-card {
-  position: relative;
-  overflow: hidden;
-  gap: 0;
-  padding: 0;
-}
-
-.device-state-card::before {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 4px;
-  background: var(--device-status-color);
-  content: "";
-}
-
-.device-state-card__header {
-  display: flex;
-  min-width: 0;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 18px;
-  padding: 20px 20px 14px 24px;
-}
-
-.device-state-card__identity {
-  display: grid;
-  min-width: 0;
-  gap: 8px;
-}
-
-.device-state-card__eyebrow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.device-state-card__eyebrow span,
-.device-state-card__identity p,
-.device-state-card__availability {
-  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
-  line-height: 1.35;
-}
-
-.device-state-card__eyebrow span {
-  font-size: 0.75rem;
-  text-transform: uppercase;
-}
-
-.device-state-card__identity strong {
-  overflow-wrap: anywhere;
-  font-size: 1.15rem;
-  font-weight: 500;
-  line-height: 1.25;
-}
-
-.device-state-card__identity p {
-  overflow-wrap: anywhere;
-  font: 0.85rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-}
-
-.device-state-card__state {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 10px;
-  color: var(--device-status-color);
-}
-
-.device-state-card__bar {
-  height: 5px;
-  margin: 0 20px 18px 24px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: rgba(var(--v-theme-on-surface), 0.08);
-}
-
-.device-state-card__bar span {
-  display: block;
-  width: var(--device-progress);
-  height: 100%;
-  border-radius: inherit;
-  background: var(--device-status-color);
-}
-
-.device-state-card .device-state-row__details {
-  overflow: hidden;
-  gap: 0;
-  margin: 0 20px 18px 24px;
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: var(--app-card-radius);
-  background: rgb(var(--v-theme-surface));
-}
-
-.device-state-card .device-state-row__details > div {
-  min-height: 72px;
-  padding: 14px;
-  border-top: 0;
-  border-left: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-}
-
-.device-state-card .device-state-row__details > div:first-child {
-  border-left: 0;
-}
-
-.device-state-card__footer {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 0 20px 20px 24px;
-}
-
-.device-state-card__availability {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-size: 0.9rem;
-}
-
-.device-state-card .device-state-row__message {
-  padding: 0 20px 20px 24px;
 }
 
 .stage-pill {
@@ -683,14 +400,12 @@ dl {
   padding-inline: 10px;
 }
 
-.device-state-row,
 .usb-device-row,
 .zigbee-scan-row {
   display: grid;
   gap: 12px;
 }
 
-.device-state-row__details,
 .usb-device-meta {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -749,7 +464,6 @@ dl {
 }
 
 .selected-file span,
-.device-state-row__message,
 .usb-device-row__main span,
 .zigbee-scan-row__main span,
 .mode-option span {
@@ -820,10 +534,6 @@ dl {
 }
 
 @media (max-width: 1080px) {
-  .summary-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .workflow-grid,
   .readiness-grid,
   .content-grid,
@@ -835,36 +545,6 @@ dl {
     grid-template-columns: 1fr;
   }
 
-  .dashboard-runtime-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .dashboard-runtime-column {
-    gap: 16px;
-    padding: 16px 0;
-  }
-
-  .dashboard-runtime-column + .dashboard-runtime-column {
-    border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-    border-left: 0;
-    padding-left: 0;
-  }
-
-  .device-state-card .device-state-row__details {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .device-state-card .device-state-row__details > div {
-    border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  }
-
-  .device-state-card .device-state-row__details > div:nth-child(-n + 2) {
-    border-top: 0;
-  }
-
-  .device-state-card .device-state-row__details > div:nth-child(2n + 1) {
-    border-left: 0;
-  }
 }
 
 @media (max-width: 900px) {
@@ -886,36 +566,26 @@ dl {
 }
 
 @media (max-width: 620px) {
-  .summary-grid,
   .workflow-grid,
   .readiness-grid,
   .mode-options,
   .usb-detail-grid,
   .h2-detail-grid,
   .detail-grid,
-  .device-state-row__details,
   .form-grid,
   .usb-device-meta,
   .zigbee-scan-meta {
     grid-template-columns: 1fr;
   }
 
-  .next-action,
-  .dashboard-summary-card__header,
-  .dashboard-action-side,
   .action-panel,
   .setup-step,
-  .device-state-row__main,
   .usb-device-row__main,
   .zigbee-scan-row__main,
   .page-header,
   .update-notice {
     display: grid;
     align-items: stretch;
-  }
-
-  .device-state-row__actions {
-    justify-content: flex-start;
   }
 
   .detail-grid > div,
@@ -931,28 +601,4 @@ dl {
     border-top: 0;
   }
 
-  .dashboard-summary-card__header,
-  .dashboard-action-side {
-    align-items: flex-start;
-  }
-
-  .device-state-card__header,
-  .device-state-card__footer {
-    display: grid;
-    align-items: stretch;
-  }
-
-  .device-state-card__state {
-    justify-content: flex-start;
-  }
-
-  .device-state-card .device-state-row__details > div,
-  .device-state-card .device-state-row__details > div:nth-child(-n + 2) {
-    border-left: 0;
-    border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  }
-
-  .device-state-card .device-state-row__details > div:first-child {
-    border-top: 0;
-  }
 }

@@ -1755,6 +1755,7 @@ onBeforeUnmount(() => {
       :h2-link="h2Link"
       :h2-status="h2Status"
       :ota="ota"
+      :ui-mode="uiMode"
       :loading="loading"
       @navigate="requestPageNavigation"
     />
@@ -1809,6 +1810,7 @@ onBeforeUnmount(() => {
       :error="deviceStatesError"
       :command-pending="deviceCommandPending"
       :command-error="deviceCommandError"
+      @navigate="requestPageNavigation"
       @refresh="refreshDevices"
       @set-state="setDeviceState"
     />

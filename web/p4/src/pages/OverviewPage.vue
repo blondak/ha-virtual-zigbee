@@ -1,8 +1,9 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ArrowRight, CircleAlert, CircleCheck } from '@lucide/vue'
+import BridgeStatusList from '../components/ui/BridgeStatusList.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
-import StatusSummaryCard from '../components/ui/StatusSummaryCard.vue'
 import { useBridgeStatus } from '../composables/useBridgeStatus'
 import { toneColor } from '../utils/vuetifyTone'
 
@@ -27,6 +28,10 @@ const props = defineProps({
     type: Object,
     default: null,
   },
+  uiMode: {
+    type: String,
+    default: 'standard',
+  },
   loading: {
     type: Boolean,
     default: false,
@@ -36,6 +41,9 @@ const props = defineProps({
 const emit = defineEmits({
   navigate: (id) => typeof id === 'string' && id.length > 0,
 })
+
+const { t } = useI18n({ useScope: 'global' })
+const runtimePanels = ref(null)
 
 const {
   mappings,
@@ -48,14 +56,15 @@ const {
   zigbeeStatusLabel,
   p4Version,
   h2Version,
-  statusItems: summaryItems,
+  statusItems,
 } = useBridgeStatus(props)
 
+const advancedMode = computed(() => props.uiMode !== 'standard')
 const nextAction = computed(() => {
   if (setupRequired.value) {
     return {
-      title: 'Finish setup',
-      detail: 'Admin and Home Assistant configuration are not complete.',
+      title: t('dashboard.next.setup.title'),
+      detail: t('dashboard.next.setup.detail'),
       target: 'setup',
       tone: 'warning',
     }
@@ -63,8 +72,8 @@ const nextAction = computed(() => {
 
   if (!haConnected.value) {
     return {
-      title: haConfigured.value ? 'Check Home Assistant' : 'Configure Home Assistant',
-      detail: props.health?.ha ?? 'Home Assistant is not connected.',
+      title: haConfigured.value ? t('dashboard.next.ha.check') : t('dashboard.next.ha.configure'),
+      detail: props.health?.ha ?? t('dashboard.next.ha.detail'),
       target: 'setup',
       tone: 'warning',
     }
@@ -72,8 +81,8 @@ const nextAction = computed(() => {
 
   if (h2RestartPending.value) {
     return {
-      title: 'Restart P4',
-      detail: 'The selected H2 transport is waiting for a restart.',
+      title: t('dashboard.next.restart.title'),
+      detail: t('dashboard.next.restart.detail'),
       target: 'connections',
       tone: 'warning',
     }
@@ -81,8 +90,8 @@ const nextAction = computed(() => {
 
   if (!h2Reachable.value) {
     return {
-      title: 'Check H2 connection',
-      detail: props.h2Status?.message ?? 'H2 did not answer the runtime status request.',
+      title: t('dashboard.next.h2.title'),
+      detail: props.h2Status?.message ?? t('dashboard.next.h2.detail'),
       target: 'connections',
       tone: 'warning',
     }
@@ -90,8 +99,8 @@ const nextAction = computed(() => {
 
   if (mappings.value.length === 0) {
     return {
-      title: 'Add mappings',
-      detail: 'No Home Assistant entities are mirrored to Zigbee endpoints yet.',
+      title: t('dashboard.next.mappings.title'),
+      detail: t('dashboard.next.mappings.detail'),
       target: 'mappings',
       tone: 'warning',
     }
@@ -99,7 +108,7 @@ const nextAction = computed(() => {
 
   if (!zigbeeConnected.value) {
     return {
-      title: 'Pair Zigbee',
+      title: t('dashboard.next.zigbee.title'),
       detail: zigbeeStatusLabel.value,
       target: 'connections',
       tone: 'warning',
@@ -107,25 +116,20 @@ const nextAction = computed(() => {
   }
 
   return {
-    title: 'Bridge ready',
-    detail: 'P4, Home Assistant, H2 and Zigbee have usable runtime state.',
+    title: t('dashboard.next.ready.title'),
+    detail: t('dashboard.next.ready.detail'),
     target: '',
     tone: 'success',
   }
 })
 
 const runtimeItems = computed(() => [
-  { label: 'P4 firmware', value: p4Version.value },
-  { label: 'P4 build', value: props.health?.build?.compact ?? props.health?.build?.timestamp ?? '-' },
-  { label: 'H2 transport', value: props.h2Link?.transport ?? props.health?.h2LinkTransport ?? '-' },
-  { label: 'H2 firmware', value: h2Version.value },
-  { label: 'HA token', value: haConfigured.value ? 'configured' : 'missing' },
-  { label: 'OTA state', value: props.ota?.state ?? '-' },
-])
-const runtimeColumns = computed(() => [
-  runtimeItems.value.slice(0, 2),
-  runtimeItems.value.slice(2, 4),
-  runtimeItems.value.slice(4, 6),
+  { label: t('dashboard.runtime.p4Firmware'), value: p4Version.value },
+  { label: t('dashboard.runtime.p4Build'), value: props.health?.build?.compact ?? props.health?.build?.timestamp ?? '-' },
+  { label: t('dashboard.runtime.h2Transport'), value: props.h2Link?.transport ?? props.health?.h2LinkTransport ?? '-' },
+  { label: t('dashboard.runtime.h2Firmware'), value: h2Version.value },
+  { label: t('dashboard.runtime.haToken'), value: haConfigured.value ? t('dashboard.runtime.configured') : t('dashboard.runtime.missing') },
+  { label: t('dashboard.runtime.otaState'), value: props.ota?.state ?? '-' },
 ])
 const nextActionIcon = computed(() => (nextAction.value.tone === 'success' ? CircleCheck : CircleAlert))
 
@@ -134,66 +138,61 @@ function navigateToAction() {
     emit('navigate', nextAction.value.target)
   }
 }
-
 </script>
 
 <template>
-  <div class="page-stack dashboard-page">
-    <PageHeader title="Dashboard" subtitle="Bridge readiness and runtime summary" />
+  <div class="page-stack">
+    <PageHeader :title="t('dashboard.title')" :subtitle="t('dashboard.subtitle')" />
 
-    <div v-if="loading && !health && !config" class="state-block state-block--loading" role="status" aria-live="polite">
-      <v-progress-circular color="primary" indeterminate size="22" width="3" aria-hidden="true" />
-      <span>Loading bridge state</span>
-    </div>
+    <v-skeleton-loader
+      v-if="loading && !health && !config"
+      type="list-item-avatar-two-line@4"
+      :aria-label="t('dashboard.loading')"
+    />
 
-    <v-row dense tag="section" aria-label="Bridge summary">
-      <v-col v-for="item in summaryItems" :key="item.id" cols="12" sm="6" lg="3">
-        <StatusSummaryCard :item="item" />
-      </v-col>
-    </v-row>
-
-    <v-card class="panel-card">
+    <v-card v-else>
       <v-card-item>
-        <v-card-title>Next Action</v-card-title>
+        <v-card-title>{{ t('dashboard.bridgeStatus') }}</v-card-title>
       </v-card-item>
-      <v-card-text>
-        <div class="next-action">
-          <div>
-            <v-chip class="dashboard-action-chip" size="small" :color="toneColor(nextAction.tone)">
-              {{ nextAction.tone === 'success' ? 'Ready' : 'Attention' }}
-            </v-chip>
-            <strong>{{ nextAction.title }}</strong>
-            <p>{{ nextAction.detail }}</p>
-          </div>
-          <div class="dashboard-action-side">
-            <v-avatar :color="toneColor(nextAction.tone)" variant="tonal" size="64">
-              <component :is="nextActionIcon" :size="30" />
-            </v-avatar>
-            <v-btn v-if="nextAction.target" color="primary" variant="flat" @click="navigateToAction">
-              <template #prepend>
-                <ArrowRight :size="17" />
-              </template>
-              Open
-            </v-btn>
-          </div>
-        </div>
-      </v-card-text>
+      <BridgeStatusList :items="statusItems" :aria-label="t('dashboard.bridgeStatus')" />
     </v-card>
 
-    <v-card class="panel-card">
+    <v-card>
       <v-card-item>
-        <v-card-title>Runtime Details</v-card-title>
+        <template #prepend>
+          <v-avatar :color="toneColor(nextAction.tone)" variant="tonal" size="48">
+            <component :is="nextActionIcon" :size="24" />
+          </v-avatar>
+        </template>
+        <div class="text-overline">{{ t('dashboard.next.label') }}</div>
+        <v-card-title>{{ nextAction.title }}</v-card-title>
+        <v-card-subtitle>{{ nextAction.detail }}</v-card-subtitle>
       </v-card-item>
-      <v-card-text>
-        <div class="dashboard-runtime-grid">
-          <div v-for="(column, index) in runtimeColumns" :key="index" class="dashboard-runtime-column">
-            <div v-for="item in column" :key="item.label">
-              <span>{{ item.label }}</span>
-              <strong>{{ item.value }}</strong>
-            </div>
-          </div>
-        </div>
-      </v-card-text>
+      <v-card-actions v-if="nextAction.target" class="px-4 pb-4">
+        <v-spacer />
+        <v-btn color="primary" variant="flat" @click="navigateToAction">
+          <template #prepend>
+            <ArrowRight :size="17" />
+          </template>
+          {{ t('dashboard.next.open') }}
+        </v-btn>
+      </v-card-actions>
     </v-card>
+
+    <v-expansion-panels v-if="advancedMode" v-model="runtimePanels" variant="accordion">
+      <v-expansion-panel>
+        <v-expansion-panel-title>{{ t('dashboard.runtime.title') }}</v-expansion-panel-title>
+        <v-expansion-panel-text>
+          <v-table density="compact">
+            <tbody>
+              <tr v-for="item in runtimeItems" :key="item.label">
+                <th scope="row">{{ item.label }}</th>
+                <td>{{ item.value }}</td>
+              </tr>
+            </tbody>
+          </v-table>
+        </v-expansion-panel-text>
+      </v-expansion-panel>
+    </v-expansion-panels>
   </div>
 </template>

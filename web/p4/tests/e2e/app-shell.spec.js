@@ -500,22 +500,38 @@ test('setup page renders the guided installation workflow', async ({ page }, tes
   }
 })
 
-test('bridge status cards stay consistent across pages', async ({ page }) => {
+test('bridge status list stays consistent across pages', async ({ page }) => {
   const sharedStatuses = [
     'Home Assistant: Connected',
     'H2 radio: Online',
-    'Zigbee: connected',
+    'Zigbee: Connected',
   ]
 
   for (const route of ['overview', 'devices']) {
     await page.goto(`/#${route}`)
     for (const status of sharedStatuses) {
-      await expect(page.getByRole('article', { name: status })).toBeVisible()
+      await expect(page.getByLabel(status)).toBeVisible()
     }
   }
 
   await page.goto('/#overview')
-  await expect(page.getByRole('article', { name: 'P4 host: Online' })).toBeVisible()
+  await expect(page.getByLabel('P4 host: Online')).toBeVisible()
+  await expect(page.locator('.dashboard-summary-card__bar')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Runtime details' })).toHaveCount(0)
+})
+
+test('dashboard runtime details use advanced disclosure', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('zigbee-mirror-ui-mode', 'advanced')
+  })
+
+  await page.goto('/#overview')
+
+  const runtimeDetails = page.getByRole('button', { name: 'Runtime details' })
+  await expect(runtimeDetails).toBeVisible()
+  await expect(page.getByRole('cell', { name: '0.1.0+playwright' })).toHaveCount(0)
+  await runtimeDetails.click()
+  await expect(page.getByRole('cell', { name: '0.1.0+playwright' }).first()).toBeVisible()
 })
 
 test('setup advanced connection can expand and toggle hostname checkbox', async ({ page }) => {
@@ -644,15 +660,55 @@ test('advanced mode exposes a confirmed upgrade fallback', async ({ page }) => {
   await expect(dialog.getByRole('button', { name: 'Mark setup as complete' })).toBeVisible()
 })
 
-test('devices page uses dashboard-style state cards', async ({ page }) => {
+test('devices keep technical details and control in a secondary expansion', async ({ page }) => {
   await page.goto('/#devices')
 
   await expect(page.getByRole('heading', { name: 'Devices' })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Device summary' }).locator('.dashboard-summary-card')).toHaveCount(5)
-  await expect(page.getByRole('article', { name: 'Home Assistant: Connected' })).toBeVisible()
-  await expect(page.getByRole('article', { name: 'H2 radio: Online' })).toBeVisible()
-  await expect(page.getByRole('article', { name: 'Zigbee: connected' })).toBeVisible()
-  await expect(page.locator('.device-state-card')).toHaveCount(1)
-  await expect(page.locator('.device-state-card')).toContainText('Demo light')
+  await expect(page.getByLabel('Home Assistant: Connected')).toBeVisible()
+  await expect(page.getByLabel('H2 radio: Online')).toBeVisible()
+  await expect(page.getByLabel('Zigbee: Connected')).toBeVisible()
+  const deviceRow = page.getByRole('button', { name: /Demo light/ })
+  await expect(deviceRow).toContainText('Light')
+  await expect(deviceRow).toContainText('Available')
+  await expect(deviceRow).toContainText('On')
+  await expect(page.getByRole('button', { name: 'Turn off Demo light' })).toHaveCount(0)
+
+  await deviceRow.click()
+
+  await expect(page.getByText('light.demo', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Turn off Demo light' })).toBeVisible()
+  await expect(page.getByText('Zigbee value', { exact: true })).toHaveCount(0)
+})
+
+test('devices needing attention are sorted before available devices', async ({ page }) => {
+  await page.route('**/api/devices', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ...apiPayloads['/api/devices'],
+        count: 2,
+        devices: [
+          ...apiPayloads['/api/devices'].devices,
+          {
+            endpointId: 2,
+            domain: 'switch',
+            name: 'Unavailable plug',
+            entityId: 'switch.unavailable_plug',
+            state: 'unavailable',
+            available: false,
+            controllable: true,
+            ha: { ok: true },
+          },
+        ],
+      }),
+    })
+  })
+
+  await page.goto('/#devices')
+
+  const deviceRows = page.locator('.v-expansion-panel-title')
+  await expect(deviceRows).toHaveCount(2)
+  await expect(deviceRows.first()).toContainText('Unavailable plug')
+  await expect(deviceRows.nth(1)).toContainText('Demo light')
 })
