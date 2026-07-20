@@ -1,4 +1,6 @@
 <script setup>
+import { useI18n } from 'vue-i18n'
+
 defineProps({
   items: {
     type: Array,
@@ -15,6 +17,11 @@ defineProps({
 })
 
 defineEmits(['navigate'])
+const { t } = useI18n({ useScope: 'global' })
+
+function itemLabel(item) {
+  return item.labelKey ? t(item.labelKey) : item.label
+}
 
 function itemIsActive(item, activeId) {
   return item.id === activeId || item.children?.some((child) => itemIsActive(child, activeId))
@@ -22,7 +29,7 @@ function itemIsActive(item, activeId) {
 </script>
 
 <template>
-  <nav class="navigation-menu" aria-label="Primary navigation">
+  <nav class="navigation-menu" :aria-label="t('navigation.primary')">
     <v-list
       class="navigation-menu__list"
       nav
@@ -35,14 +42,14 @@ function itemIsActive(item, activeId) {
           class="navigation-menu__item"
           :active="itemIsActive(item, activeId)"
           :value="item.id"
-          :title="collapsed ? item.label : undefined"
+          :title="collapsed ? itemLabel(item) : undefined"
           :aria-current="itemIsActive(item, activeId) ? 'page' : undefined"
           @click="$emit('navigate', item.id)"
         >
           <template #prepend>
             <component :is="item.icon" class="navigation-menu__icon" :size="20" aria-hidden="true" />
           </template>
-          <v-list-item-title v-if="!collapsed" class="navigation-menu__label">{{ item.label }}</v-list-item-title>
+          <v-list-item-title v-if="!collapsed" class="navigation-menu__label">{{ itemLabel(item) }}</v-list-item-title>
         </v-list-item>
 
         <v-list-group v-else-if="!collapsed" :value="item.id">
@@ -58,7 +65,7 @@ function itemIsActive(item, activeId) {
               <template #prepend>
                 <component :is="item.icon" class="navigation-menu__icon" :size="20" aria-hidden="true" />
               </template>
-              <v-list-item-title class="navigation-menu__label">{{ item.label }}</v-list-item-title>
+              <v-list-item-title class="navigation-menu__label">{{ itemLabel(item) }}</v-list-item-title>
             </v-list-item>
           </template>
 
@@ -74,7 +81,7 @@ function itemIsActive(item, activeId) {
             <template #prepend>
               <component :is="child.icon" class="navigation-menu__icon" :size="18" aria-hidden="true" />
             </template>
-            <v-list-item-title class="navigation-menu__label">{{ child.label }}</v-list-item-title>
+            <v-list-item-title class="navigation-menu__label">{{ itemLabel(child) }}</v-list-item-title>
           </v-list-item>
         </v-list-group>
 
@@ -83,7 +90,7 @@ function itemIsActive(item, activeId) {
           class="navigation-menu__item"
           :active="itemIsActive(item, activeId)"
           :value="item.id"
-          :title="item.label"
+          :title="itemLabel(item)"
           :aria-current="itemIsActive(item, activeId) ? 'page' : undefined"
           @click="$emit('navigate', item.id)"
         >

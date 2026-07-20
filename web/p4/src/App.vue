@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import AppLayout from './layouts/AppLayout.vue'
 import { useTheme } from './composables/useTheme'
 import { findNavigationItem, flattenNavigationItems, navigationItems } from './navigation'
@@ -14,6 +15,7 @@ import OverviewPage from './pages/OverviewPage.vue'
 import SetupPage from './pages/SetupPage.vue'
 
 const { theme } = useTheme()
+const { t } = useI18n({ useScope: 'global' })
 
 const versionCheckIntervalMs = 15000
 const deviceStatesRefreshIntervalMs = 5000
@@ -209,7 +211,7 @@ async function apiFetch(url, options = {}) {
     credentials: 'same-origin',
   })
   if (response.status === 401) {
-    clearAuthenticatedRuntime('Session expired.')
+    clearAuthenticatedRuntime(t('auth.sessionExpired'))
   }
   return response
 }
@@ -257,11 +259,11 @@ async function submitAuth() {
 
   authError.value = ''
   if (!authConfigured.value && authPassword.value !== authPasswordConfirm.value) {
-    authError.value = 'Passwords do not match.'
+    authError.value = t('auth.passwordsDoNotMatch')
     return
   }
   if (authPassword.value.length < authPasswordMinLength.value) {
-    authError.value = `Password must be at least ${authPasswordMinLength.value} characters.`
+    authError.value = t('auth.passwordMinimum', { count: authPasswordMinLength.value })
     return
   }
 
@@ -1556,23 +1558,23 @@ onBeforeUnmount(() => {
   <section v-if="!authReady" class="auth-shell">
     <v-card class="auth-panel">
       <div class="auth-panel__brand">
-        <span>TaHoma + Home Assistant</span>
-        <h1>Zigbee Mirror</h1>
+        <span>{{ t('app.context') }}</span>
+        <h1>{{ t('app.name') }}</h1>
       </div>
-      <p class="auth-panel__status">Loading...</p>
+      <p class="auth-panel__status">{{ t('common.loading') }}</p>
     </v-card>
   </section>
 
   <section v-else-if="!authAuthenticated" class="auth-shell">
     <v-card tag="form" class="auth-panel" @submit.prevent="submitAuth">
       <div class="auth-panel__brand">
-        <span>TaHoma + Home Assistant</span>
-        <h1>{{ authConfigured ? 'Sign in' : 'Create admin password' }}</h1>
+        <span>{{ t('app.context') }}</span>
+        <h1>{{ authConfigured ? t('auth.signIn') : t('auth.createAdminPassword') }}</h1>
       </div>
 
       <v-text-field
         v-model="authPassword"
-        label="Admin password"
+        :label="t('auth.adminPassword')"
         type="password"
         :autocomplete="authConfigured ? 'current-password' : 'new-password'"
         autofocus
@@ -1582,16 +1584,16 @@ onBeforeUnmount(() => {
       <v-text-field
         v-if="!authConfigured"
         v-model="authPasswordConfirm"
-        label="Confirm password"
+        :label="t('auth.confirmPassword')"
         type="password"
         autocomplete="new-password"
         hide-details
       />
 
-      <v-alert v-if="authError" title="Authentication failed" :text="authError" type="error" role="alert" />
+      <v-alert v-if="authError" :title="t('auth.failed')" :text="authError" type="error" role="alert" />
 
       <v-btn color="primary" variant="flat" type="submit" :loading="authLoading" :disabled="authLoading" block>
-        {{ authConfigured ? 'Sign in' : 'Create password' }}
+        {{ authConfigured ? t('auth.signIn') : t('auth.createPassword') }}
       </v-btn>
     </v-card>
   </section>
@@ -1615,7 +1617,7 @@ onBeforeUnmount(() => {
       @reload="reloadUi"
     />
 
-    <v-alert v-if="error" title="Request failed" :text="error" type="error" role="alert" />
+    <v-alert v-if="error" :title="t('common.requestFailed')" :text="error" type="error" role="alert" />
 
     <OverviewPage
       v-if="currentPage.id === 'overview'"

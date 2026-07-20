@@ -1,14 +1,16 @@
 <script setup>
 import { Check, Monitor, Moon, Sun } from '@lucide/vue'
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useTheme } from '../composables/useTheme'
 
 const { isDark, themeMode, setTheme } = useTheme()
+const { t } = useI18n({ useScope: 'global' })
 
 const themeOptions = [
-  { id: 'auto', label: 'Auto', icon: Monitor },
-  { id: 'light', label: 'Light', icon: Sun },
-  { id: 'dark', label: 'Dark', icon: Moon },
+  { id: 'auto', labelKey: 'theme.auto', icon: Monitor },
+  { id: 'light', labelKey: 'theme.light', icon: Sun },
+  { id: 'dark', labelKey: 'theme.dark', icon: Moon },
 ]
 
 const activeIcon = computed(() => {
@@ -18,7 +20,8 @@ const activeIcon = computed(() => {
   return isDark.value ? Moon : Sun
 })
 
-const label = computed(() => `Theme: ${themeOptions.find((option) => option.id === themeMode.value)?.label ?? 'Auto'}`)
+const activeThemeLabel = computed(() => t(themeOptions.find((option) => option.id === themeMode.value)?.labelKey || 'theme.auto'))
+const label = computed(() => t('theme.label', { mode: activeThemeLabel.value }))
 </script>
 
 <template>
@@ -29,7 +32,7 @@ const label = computed(() => `Theme: ${themeOptions.find((option) => option.id =
       </v-btn>
     </template>
 
-    <v-list class="theme-menu" min-width="172" bg-color="surface" aria-label="Theme mode">
+    <v-list class="theme-menu" min-width="172" bg-color="surface" :aria-label="t('theme.menu')">
       <v-list-item
         v-for="option in themeOptions"
         :key="option.id"
@@ -40,7 +43,7 @@ const label = computed(() => `Theme: ${themeOptions.find((option) => option.id =
         <template #prepend>
           <component :is="option.icon" :size="18" />
         </template>
-        <v-list-item-title>{{ option.label }}</v-list-item-title>
+        <v-list-item-title>{{ t(option.labelKey) }}</v-list-item-title>
         <template v-if="themeMode === option.id" #append>
           <Check :size="17" />
         </template>

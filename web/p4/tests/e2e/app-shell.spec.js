@@ -138,6 +138,53 @@ test('app shell keeps drawer below the top app bar', async ({ page }, testInfo) 
   await expect(page.locator('.navigation-menu [aria-current="page"]')).toContainText('Dashboard')
 })
 
+test('locale follows the browser and can be changed persistently', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window.navigator, 'languages', { configurable: true, get: () => ['cs-CZ', 'en-US'] })
+    Object.defineProperty(window.navigator, 'language', { configurable: true, get: () => 'cs-CZ' })
+  })
+
+  await page.goto('/#overview')
+
+  await expect(page.locator('html')).toHaveAttribute('lang', 'cs')
+  await expect(page.locator('.navigation-menu [aria-current="page"]')).toContainText('Přehled')
+
+  await page.getByRole('button', { name: 'Uživatelské menu' }).click()
+  await page.getByRole('option', { name: 'Angličtina' }).click()
+
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  await expect(page.locator('.navigation-menu [aria-current="page"]')).toContainText('Dashboard')
+
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  await expect(page.locator('.navigation-menu [aria-current="page"]')).toContainText('Dashboard')
+})
+
+test('authentication screen uses the detected locale', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window.navigator, 'languages', { configurable: true, get: () => ['cs-CZ'] })
+    Object.defineProperty(window.navigator, 'language', { configurable: true, get: () => 'cs-CZ' })
+  })
+  await page.route('**/api/auth/status', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        configured: true,
+        authenticated: false,
+        csrfToken: 'playwright-token',
+        passwordMinLength: 8,
+      }),
+    })
+  })
+
+  await page.goto('/#overview')
+
+  await expect(page.getByRole('heading', { name: 'Přihlášení' })).toBeVisible()
+  await expect(page.getByLabel('Heslo správce')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Přihlášení' })).toBeVisible()
+})
+
 test('setup page renders readiness cards', async ({ page }) => {
   await page.goto('/#setup')
 

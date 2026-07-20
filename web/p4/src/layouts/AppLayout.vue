@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { findNavigationItem } from '../navigation'
 import Sidebar from '../components/Sidebar.vue'
 import Topbar from '../components/Topbar.vue'
@@ -28,10 +29,12 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['navigate', 'refresh', 'changeUiMode', 'logout'])
+const { t } = useI18n({ useScope: 'global' })
 
 const sidebarCollapsed = ref(false)
 const mobileMenuOpen = ref(false)
 const activeItem = computed(() => findNavigationItem(props.activeId, props.navigationItems))
+const activeTitle = computed(() => t(activeItem.value.labelKey || activeItem.value.label))
 
 function navigate(id) {
   emit('navigate', id)
@@ -42,8 +45,8 @@ function navigate(id) {
 <template>
   <v-layout class="app-shell" :class="{ 'is-sidebar-collapsed': sidebarCollapsed }">
     <Topbar
-      :title="activeItem.label"
-      subtitle="Virtual Zigbee bridge"
+      :title="activeTitle"
+      :subtitle="t('app.subtitle')"
       :sidebar-collapsed="sidebarCollapsed"
       :loading="loading"
       :ui-mode="uiMode"

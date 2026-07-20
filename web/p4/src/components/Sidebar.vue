@@ -1,6 +1,7 @@
 <script setup>
 import { PanelLeftClose, PanelLeftOpen, X } from '@lucide/vue'
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useDisplay } from 'vuetify'
 import NavigationMenu from './NavigationMenu.vue'
 
@@ -26,7 +27,8 @@ const props = defineProps({
 const emit = defineEmits(['navigate', 'toggleCollapsed', 'closeMobile'])
 
 const { smAndDown } = useDisplay()
-const collapseLabel = computed(() => (props.collapsed ? 'Expand sidebar' : 'Collapse sidebar'))
+const { t } = useI18n({ useScope: 'global' })
+const collapseLabel = computed(() => t(props.collapsed ? 'common.expandSidebar' : 'common.collapseSidebar'))
 const drawerOpen = computed(() => (smAndDown.value ? props.mobileOpen : true))
 const rail = computed(() => !smAndDown.value && props.collapsed)
 
@@ -52,8 +54,8 @@ function onDrawerUpdate(value) {
     @update:model-value="onDrawerUpdate"
   >
     <div class="sidebar__header">
-      <v-list-subheader v-if="!rail">Application</v-list-subheader>
-      <v-btn class="sidebar__close mobile-only" variant="text" icon aria-label="Close menu" @click="$emit('closeMobile')">
+      <v-list-subheader v-if="!rail">{{ t('app.application') }}</v-list-subheader>
+      <v-btn class="sidebar__close mobile-only" variant="text" icon :aria-label="t('common.closeMenu')" @click="$emit('closeMobile')">
         <X :size="18" />
       </v-btn>
     </div>
@@ -63,7 +65,7 @@ function onDrawerUpdate(value) {
     <div class="sidebar__footer">
       <div v-if="!rail" class="sidebar__status">
         <span class="sidebar__status-dot" aria-hidden="true"></span>
-        <span>Local bridge</span>
+        <span>{{ t('app.localBridge') }}</span>
       </div>
       <v-btn
         class="desktop-only"
