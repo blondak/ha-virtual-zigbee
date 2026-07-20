@@ -670,15 +670,15 @@ function usbVidPid(device) {
         </v-card-text>
       </v-card>
 
-      <v-row>
-        <v-col cols="12" md="6">
-          <v-card>
+      <v-row no-gutters>
+        <v-col cols="12" lg="6" class="debug-raw-column pb-3 pb-lg-0 pr-lg-2">
+          <v-card class="h-100">
             <v-card-item><v-card-title>{{ t('connections.debug.rawLink') }}</v-card-title></v-card-item>
             <v-card-text><JsonBlock :value="h2Link" :empty-text="t('connections.debug.noLink')" /></v-card-text>
           </v-card>
         </v-col>
-        <v-col cols="12" md="6">
-          <v-card>
+        <v-col cols="12" lg="6" class="debug-raw-column pt-3 pt-lg-0 pl-lg-2">
+          <v-card class="h-100">
             <v-card-item><v-card-title>{{ t('connections.debug.rawRuntime') }}</v-card-title></v-card-item>
             <v-card-text><JsonBlock :value="h2Status" :empty-text="t('connections.debug.noRuntime')" /></v-card-text>
           </v-card>

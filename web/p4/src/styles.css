@@ -182,6 +182,10 @@ dl {
   gap: 24px;
 }
 
+.page-stack > * {
+  min-width: 0;
+}
+
 .page-header {
   justify-content: space-between;
   min-height: 64px;
@@ -419,8 +423,17 @@ dl {
 }
 
 .json-block {
+  width: 100%;
+  max-width: 100%;
   min-height: 190px;
   max-height: 420px;
+}
+
+.debug-raw-column,
+.debug-raw-column .v-card,
+.debug-raw-column .v-card-text {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .web-console-output {

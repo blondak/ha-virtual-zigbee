@@ -697,6 +697,42 @@ test('H2 and Zigbee advanced mode discloses transport and diagnostics', async ({
   await expect(page.getByLabel('P4 to H2 transport')).toHaveValue('USB-C / USB Serial-JTAG')
 })
 
+test('H2 debug raw state stays inside a constrained content area', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('zigbee-mirror-ui-mode', 'debug')
+  })
+  await page.route('**/api/h2/status', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ...apiPayloads['/api/h2/status'],
+        diagnosticValue: 'x'.repeat(320),
+      }),
+    })
+  })
+  await page.setViewportSize({ width: 1078, height: 900 })
+
+  await page.goto('/#connections')
+
+  await expect(page.getByText('Raw H2 link state', { exact: true })).toBeVisible()
+  await expect(page.getByText('Raw H2 runtime state', { exact: true })).toBeVisible()
+  const columnBoxes = await page.locator('.debug-raw-column').evaluateAll((columns) => (
+    columns.map((column) => {
+      const box = column.getBoundingClientRect()
+      return { left: box.left, right: box.right }
+    })
+  ))
+  for (const box of columnBoxes) {
+    expect(box.left).toBeGreaterThanOrEqual(0)
+    expect(box.right).toBeLessThanOrEqual(1078)
+  }
+  const horizontalOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  )
+  expect(horizontalOverflow).toBeLessThanOrEqual(0)
+})
+
 test('disconnecting Zigbee requires confirmation before sending leave', async ({ page }) => {
   let leaveRequests = 0
   await page.route('**/api/zigbee?action=leave', async (route) => {
