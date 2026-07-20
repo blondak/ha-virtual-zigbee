@@ -29,9 +29,10 @@ const apiPayloads = {
       mappings: [
         {
           endpointId: 1,
-          entityType: 'light',
+          domain: 'light',
+          sensorKind: 'generic',
           entityId: 'light.demo',
-          label: 'Demo light',
+          name: 'Demo light',
         },
       ],
     },
@@ -75,6 +76,43 @@ const apiPayloads = {
       connectHost: 'homeassistant.local',
       connectPort: 8123,
     },
+  },
+  '/api/ha/entities': {
+    ok: true,
+    domain: 'all',
+    count: 4,
+    entities: [
+      {
+        entityId: 'light.demo',
+        name: 'Demo light',
+        state: 'on',
+        domain: 'light',
+        sensorKind: 'generic',
+      },
+      {
+        entityId: 'switch.kitchen_plug',
+        name: 'Kitchen plug',
+        state: 'off',
+        domain: 'switch',
+        sensorKind: 'generic',
+      },
+      {
+        entityId: 'sensor.living_room_temperature',
+        name: 'Living room temperature',
+        state: '21.4',
+        domain: 'sensor',
+        deviceClass: 'temperature',
+        sensorKind: 'temperature',
+      },
+      {
+        entityId: 'binary_sensor.front_door',
+        name: 'Front door',
+        state: 'off',
+        domain: 'binary_sensor',
+        deviceClass: 'door',
+        sensorKind: 'generic',
+      },
+    ],
   },
   '/api/network': {
     status: {
@@ -208,8 +246,9 @@ test('required setup is promoted above normal navigation', async ({ page }, test
 
 test('unsaved mappings guard navigation and browser reload', async ({ page }, testInfo) => {
   await page.goto('/#mappings')
+  await page.getByRole('button', { name: /Demo light/ }).click()
   const nameField = page.getByLabel('Name')
-  await expect(nameField).toHaveValue('')
+  await expect(nameField).toHaveValue('Demo light')
   await nameField.fill('Changed light')
 
   const beforeUnloadPrevented = await page.evaluate(() => {
@@ -238,6 +277,65 @@ test('unsaved mappings guard navigation and browser reload', async ({ page }, te
 
   await expect(page).toHaveURL(/#devices$/)
   await expect(page.getByRole('heading', { name: 'Devices' })).toBeVisible()
+})
+
+test('mappings load Home Assistant entities and prefill a new endpoint', async ({ page }) => {
+  const entitiesRequest = page.waitForRequest((request) => {
+    const url = new URL(request.url())
+    return url.pathname === '/api/ha/entities' && url.searchParams.get('domain') === 'all'
+  })
+
+  await page.goto('/#mappings')
+  await entitiesRequest
+
+  await expect(page.getByText('4 Home Assistant entities available')).toBeVisible()
+  await page.getByRole('button', { name: 'Add mapping' }).first().click()
+
+  const entityField = page.getByRole('combobox', { name: 'Home Assistant entity' })
+  await entityField.click()
+  await entityField.fill('Kitchen plug')
+  await page.getByRole('option', { name: /Kitchen plug/ }).click()
+
+  await expect(entityField).toHaveValue('Kitchen plug (switch.kitchen_plug)')
+  await expect(page.getByLabel('Name')).toHaveValue('Kitchen plug')
+  await expect(page.getByText('Zigbee outlet', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('Endpoint ID')).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'User preferences' }).click()
+  await page.getByLabel('UI level').locator('..').click()
+  await page.getByRole('option', { name: 'Advanced' }).click()
+  await expect(page.getByLabel('Endpoint ID')).toHaveValue('2')
+})
+
+test('mapping removal remains reversible until mappings are saved', async ({ page }) => {
+  await page.goto('/#mappings')
+  await page.getByRole('button', { name: /Demo light/ }).click()
+  await page.getByRole('button', { name: 'Remove mapping' }).click()
+
+  await expect(page.getByText('Mapping removed from the draft.')).toBeVisible()
+  await expect(page.getByRole('button', { name: /Demo light/ })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Undo' }).click()
+
+  await expect(page.getByRole('button', { name: /Demo light/ })).toBeVisible()
+  await expect(page.getByLabel('Name')).toHaveValue('Demo light')
+})
+
+test('existing mappings remain manageable when Home Assistant entity loading fails', async ({ page }) => {
+  await page.route('**/api/ha/entities?domain=all', async (route) => {
+    await route.fulfill({
+      status: 503,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'Home Assistant unavailable' }),
+    })
+  })
+
+  await page.goto('/#mappings')
+
+  await expect(page.getByRole('alert')).toContainText('Home Assistant unavailable')
+  await expect(page.getByRole('button', { name: 'Add mapping' })).toBeDisabled()
+  await page.getByRole('button', { name: /Demo light/ }).click()
+  await expect(page.getByText('Stored entity is not available')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Remove mapping' })).toBeEnabled()
 })
 
 test('editable forms provide a local discard action', async ({ page }, testInfo) => {
