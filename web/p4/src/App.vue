@@ -1888,7 +1888,6 @@ onBeforeUnmount(() => {
       :loading="loading"
       :h2-status-error="h2StatusError"
       :network-status-error="networkStatusError"
-      :network-status-loading="networkStatusLoading"
       :usb-devices-error="usbDevicesError"
       :p4-logs-error="p4LogsError"
       :p4-logs-loading="p4LogsLoading"

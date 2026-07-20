@@ -1042,3 +1042,37 @@ test('devices needing attention are sorted before available devices', async ({ p
   await expect(deviceRows.first()).toContainText('Unavailable plug')
   await expect(deviceRows.nth(1)).toContainText('Demo light')
 })
+
+test('diagnostics console uses a native fullscreen dialog', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('zigbee-mirror-ui-mode', 'debug')
+  })
+
+  await page.goto('/#diagnostics')
+
+  await expect(page.getByRole('heading', { name: 'Diagnostics' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Console' })).toHaveAttribute('aria-selected', 'true')
+  await page.getByRole('button', { name: 'Open console fullscreen' }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'P4 Web Console' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toHaveClass(/v-dialog--fullscreen/)
+
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+})
+
+test('diagnostics keeps technical payloads in the Raw data view', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('zigbee-mirror-ui-mode', 'debug')
+  })
+
+  await page.goto('/#diagnostics')
+  await page.getByRole('tab', { name: 'Raw data' }).click()
+
+  const main = page.getByRole('main')
+  const networkPanel = main.getByRole('button', { name: 'Network' })
+  await expect(networkPanel).toHaveCount(1)
+  await networkPanel.click()
+  await expect(main.getByText('192.168.1.20')).toBeVisible()
+})

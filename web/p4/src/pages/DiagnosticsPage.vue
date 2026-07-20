@@ -1,6 +1,7 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Download, Maximize2, Minimize2, RefreshCw } from '@lucide/vue'
+import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { Download, Maximize2, RefreshCw, Terminal, X } from '@lucide/vue'
 import JsonBlock from '../components/ui/JsonBlock.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 
@@ -49,10 +50,6 @@ const props = defineProps({
     type: String,
     default: '',
   },
-  networkStatusLoading: {
-    type: Boolean,
-    default: false,
-  },
   usbDevicesError: {
     type: String,
     default: '',
@@ -73,50 +70,51 @@ const props = defineProps({
 
 defineEmits(['refresh', 'refreshLogs'])
 
-const p4ConsoleMaximized = ref(false)
+const { t } = useI18n({ useScope: 'global' })
+const activeTab = ref('console')
+const rawPanels = ref([])
+const consoleDialogOpen = ref(false)
 
 const payloads = computed(() => [
-  { title: 'Health', value: props.health },
-  { title: 'Configuration', value: props.config },
-  { title: 'OTA', value: props.ota },
-  { title: 'H2 Link', value: props.h2Link },
-  { title: 'H2 Runtime', value: props.h2Status },
-  { title: 'Network', value: props.networkStatus },
-  { title: 'USB Devices', value: props.usbDevices },
-  { title: 'P4 Logs', value: props.p4Logs },
+  { id: 'health', title: t('diagnostics.payloads.health'), value: props.health },
+  { id: 'configuration', title: t('diagnostics.payloads.configuration'), value: props.config },
+  { id: 'ota', title: t('diagnostics.payloads.ota'), value: props.ota },
+  { id: 'h2-link', title: t('diagnostics.payloads.h2Link'), value: props.h2Link },
+  { id: 'h2-runtime', title: t('diagnostics.payloads.h2Runtime'), value: props.h2Status },
+  { id: 'network', title: t('diagnostics.payloads.network'), value: props.networkStatus },
+  { id: 'usb', title: t('diagnostics.payloads.usb'), value: props.usbDevices },
+  { id: 'logs', title: t('diagnostics.payloads.logs'), value: props.p4Logs },
 ])
-
+const errors = computed(() => [
+  { id: 'h2', title: t('diagnostics.errors.h2'), text: props.h2StatusError },
+  { id: 'network', title: t('diagnostics.errors.network'), text: props.networkStatusError },
+  { id: 'usb', title: t('diagnostics.errors.usb'), text: props.usbDevicesError },
+  { id: 'logs', title: t('diagnostics.errors.logs'), text: props.p4LogsError },
+].filter((error) => error.text))
 const logEntries = computed(() => (Array.isArray(props.p4Logs?.entries) ? props.p4Logs.entries : []))
-const p4LogsSubtitle = computed(() => {
-  let state = props.p4LogsStreaming ? 'streaming' : 'reconnecting'
-  if (props.p4Logs?.sinkEnabled === false) {
-    state = 'sink disabled'
-  } else if (props.p4Logs?.sinkInstalled === false) {
-    state = 'sink not installed'
-  }
-  return `${state} / ${props.p4Logs?.count ?? 0} entries / last sequence ${props.p4Logs?.lastSequence ?? 0}`
+const logState = computed(() => {
+  if (props.p4Logs?.sinkEnabled === false) return t('diagnostics.console.sinkDisabled')
+  if (props.p4Logs?.sinkInstalled === false) return t('diagnostics.console.sinkMissing')
+  return props.p4LogsStreaming ? t('diagnostics.console.streaming') : t('diagnostics.console.reconnecting')
 })
+const p4LogsSubtitle = computed(() => t('diagnostics.console.summary', {
+  state: logState.value,
+  count: props.p4Logs?.count ?? 0,
+  sequence: props.p4Logs?.lastSequence ?? 0,
+}))
 const logText = computed(() => {
-  if (logEntries.value.length === 0) {
-    return 'No log entries'
-  }
+  if (logEntries.value.length === 0) return t('diagnostics.console.empty')
   return logEntries.value
     .map((entry) => `${formatUptime(entry.uptimeMs)} #${entry.sequence} ${entry.line}`)
     .join('\n')
 })
-
-function displayValue(value) {
-  return value || 'not reported'
-}
 
 function formatUptime(ms) {
   const totalSeconds = Math.floor((Number(ms) || 0) / 1000)
   const hours = Math.floor(totalSeconds / 3600)
   const minutes = Math.floor((totalSeconds % 3600) / 60)
   const seconds = totalSeconds % 60
-  if (hours > 0) {
-    return `${hours}h ${String(minutes).padStart(2, '0')}m ${String(seconds).padStart(2, '0')}s`
-  }
+  if (hours > 0) return `${hours}h ${String(minutes).padStart(2, '0')}m ${String(seconds).padStart(2, '0')}s`
   return `${minutes}m ${String(seconds).padStart(2, '0')}s`
 }
 
@@ -146,156 +144,111 @@ function downloadSnapshot() {
   anchor.click()
   URL.revokeObjectURL(url)
 }
-
-function toggleP4ConsoleMaximized() {
-  p4ConsoleMaximized.value = !p4ConsoleMaximized.value
-}
-
-function handleKeydown(event) {
-  if (event.key === 'Escape' && p4ConsoleMaximized.value) {
-    p4ConsoleMaximized.value = false
-  }
-}
-
-onMounted(() => {
-  window.addEventListener('keydown', handleKeydown)
-})
-
-onBeforeUnmount(() => {
-  window.removeEventListener('keydown', handleKeydown)
-})
 </script>
 
 <template>
   <div class="page-stack">
-    <PageHeader title="Diagnostics" subtitle="Raw runtime payloads and support snapshot">
+    <PageHeader :title="t('diagnostics.title')" :subtitle="t('diagnostics.subtitle')">
       <template #actions>
         <v-btn variant="outlined" size="small" :disabled="loading" :loading="loading" @click="$emit('refresh')">
-          <template #prepend>
-            <RefreshCw :size="16" :class="{ 'is-spinning': loading }" />
-          </template>
-          Refresh
+          <template #prepend><RefreshCw :size="16" :class="{ 'is-spinning': loading }" /></template>
+          {{ t('diagnostics.actions.refresh') }}
         </v-btn>
-        <v-btn color="primary" variant="flat" size="small" @click="downloadSnapshot">
-          <template #prepend>
-            <Download :size="16" />
-          </template>
-          Snapshot
+        <v-btn variant="outlined" size="small" @click="downloadSnapshot">
+          <template #prepend><Download :size="16" /></template>
+          {{ t('diagnostics.actions.snapshot') }}
         </v-btn>
       </template>
     </PageHeader>
 
-    <v-row v-if="h2StatusError || networkStatusError || usbDevicesError || p4LogsError" dense>
-      <v-col v-if="h2StatusError" cols="12" md="6">
-        <v-alert title="H2 status failed" :text="h2StatusError" type="error" role="alert" />
-      </v-col>
-      <v-col v-if="networkStatusError" cols="12" md="6">
-        <v-alert title="Network status failed" :text="networkStatusError" type="error" role="alert" />
-      </v-col>
-      <v-col v-if="usbDevicesError" cols="12" md="6">
-        <v-alert title="USB scan failed" :text="usbDevicesError" type="error" role="alert" />
-      </v-col>
-      <v-col v-if="p4LogsError" cols="12" md="6">
-        <v-alert title="P4 logs failed" :text="p4LogsError" type="error" role="alert" />
-      </v-col>
-    </v-row>
+    <v-alert
+      v-for="error in errors"
+      :key="error.id"
+      :title="error.title"
+      :text="error.text"
+      type="error"
+      variant="tonal"
+      role="alert"
+    />
 
-    <v-card class="panel-card">
-      <v-card-item>
-        <v-card-title>Network</v-card-title>
-      </v-card-item>
-      <v-card-text>
-      <div class="detail-grid">
-        <div>
-          <span>Interface</span>
-          <strong>{{ displayValue(networkStatus?.interface?.name) }}</strong>
-        </div>
-        <div>
-          <span>Hostname</span>
-          <strong>{{ displayValue(networkStatus?.interface?.hostname) }}</strong>
-        </div>
-        <div>
-          <span>Link</span>
-          <strong>{{ networkStatus?.ethernet?.linkUp === true ? 'up' : networkStatus?.ethernet?.linkUp === false ? 'down' : 'not reported' }}</strong>
-        </div>
-        <div>
-          <span>MAC</span>
-          <strong>{{ displayValue(networkStatus?.ethernet?.mac) }}</strong>
-        </div>
-        <div>
-          <span>IPv4</span>
-          <strong>{{ displayValue(networkStatus?.ipv4?.address) }}</strong>
-        </div>
-        <div>
-          <span>Gateway</span>
-          <strong>{{ displayValue(networkStatus?.ipv4?.gateway) }}</strong>
-        </div>
-        <div>
-          <span>Netmask</span>
-          <strong>{{ displayValue(networkStatus?.ipv4?.netmask) }}</strong>
-        </div>
-        <div>
-          <span>DNS main</span>
-          <strong>{{ displayValue(networkStatus?.dns?.main) }}</strong>
-        </div>
-        <div>
-          <span>DNS backup</span>
-          <strong>{{ displayValue(networkStatus?.dns?.backup) }}</strong>
-        </div>
-        <div>
-          <span>DNS fallback</span>
-          <strong>{{ displayValue(networkStatus?.dns?.fallback) }}</strong>
-        </div>
-      </div>
-      </v-card-text>
-    </v-card>
+    <v-card>
+      <v-tabs v-model="activeTab" color="primary" grow>
+        <v-tab value="console">
+          <Terminal :size="18" class="mr-2" />
+          {{ t('diagnostics.tabs.console') }}
+        </v-tab>
+        <v-tab value="raw">{{ t('diagnostics.tabs.raw') }}</v-tab>
+      </v-tabs>
+      <v-divider />
 
-    <v-card
-      class="panel-card web-console-card"
-      :class="{ 'web-console-card--maximized': p4ConsoleMaximized }"
-    >
-      <v-card-item>
-        <v-card-title>P4 Web Console</v-card-title>
-        <v-card-subtitle>{{ p4LogsSubtitle }}</v-card-subtitle>
-        <template #append>
-          <div class="button-row">
-          <v-btn
-            variant="outlined"
-            icon
-            :aria-label="p4ConsoleMaximized ? 'Restore console' : 'Maximize console'"
-            :title="p4ConsoleMaximized ? 'Restore console' : 'Maximize console'"
-            :aria-pressed="p4ConsoleMaximized ? 'true' : 'false'"
-            @click="toggleP4ConsoleMaximized"
-          >
-            <Minimize2 v-if="p4ConsoleMaximized" :size="16" />
-            <Maximize2 v-else :size="16" />
-          </v-btn>
-          <v-btn variant="outlined" size="small" :disabled="p4LogsLoading" :loading="p4LogsLoading" @click="$emit('refreshLogs')">
-            <template #prepend>
-            <RefreshCw :size="16" :class="{ 'is-spinning': p4LogsLoading }" />
-            </template>
-            Logs
-          </v-btn>
+      <v-window v-model="activeTab">
+        <v-window-item value="console">
+          <div class="pa-4 pa-sm-6">
+            <v-toolbar color="transparent" density="compact">
+              <v-toolbar-title>
+                <div class="text-subtitle-1 font-weight-medium">{{ t('diagnostics.console.title') }}</div>
+                <div class="text-caption text-medium-emphasis">{{ p4LogsSubtitle }}</div>
+              </v-toolbar-title>
+              <template #append>
+                <v-btn
+                  icon
+                  variant="text"
+                  :aria-label="t('diagnostics.actions.maximize')"
+                  :title="t('diagnostics.actions.maximize')"
+                  @click="consoleDialogOpen = true"
+                >
+                  <Maximize2 :size="18" />
+                </v-btn>
+                <v-btn
+                  icon
+                  variant="text"
+                  :disabled="p4LogsLoading"
+                  :loading="p4LogsLoading"
+                  :aria-label="t('diagnostics.actions.refreshLogs')"
+                  :title="t('diagnostics.actions.refreshLogs')"
+                  @click="$emit('refreshLogs')"
+                >
+                  <RefreshCw :size="18" :class="{ 'is-spinning': p4LogsLoading }" />
+                </v-btn>
+              </template>
+            </v-toolbar>
+            <pre class="web-console-output mt-4" tabindex="0">{{ logText }}</pre>
           </div>
-        </template>
-      </v-card-item>
+        </v-window-item>
 
-      <v-card-text>
-      <pre class="web-console-output">{{ logText }}</pre>
-      </v-card-text>
+        <v-window-item value="raw">
+          <div class="pa-4 pa-sm-6">
+            <p class="text-body-2 text-medium-emphasis mb-4">{{ t('diagnostics.raw.description') }}</p>
+            <v-expansion-panels v-model="rawPanels" multiple>
+              <v-expansion-panel v-for="payload in payloads" :key="payload.id" :value="payload.id">
+                <v-expansion-panel-title>{{ payload.title }}</v-expansion-panel-title>
+                <v-expansion-panel-text>
+                  <JsonBlock :value="payload.value" :empty-text="t('diagnostics.raw.empty')" />
+                </v-expansion-panel-text>
+              </v-expansion-panel>
+            </v-expansion-panels>
+          </div>
+        </v-window-item>
+      </v-window>
     </v-card>
 
-    <v-row dense>
-      <v-col v-for="payload in payloads" :key="payload.title" cols="12" md="6">
-        <v-card class="panel-card">
-          <v-card-item>
-            <v-card-title>{{ payload.title }}</v-card-title>
-          </v-card-item>
-          <v-card-text>
-            <JsonBlock :value="payload.value" empty-text="No payload" />
-          </v-card-text>
-        </v-card>
-      </v-col>
-    </v-row>
+    <v-dialog v-model="consoleDialogOpen" fullscreen transition="dialog-bottom-transition" aria-labelledby="diagnostics-console-dialog-title">
+      <v-card class="d-flex flex-column">
+        <v-toolbar color="primary">
+          <v-btn icon :aria-label="t('diagnostics.actions.closeConsole')" :title="t('diagnostics.actions.closeConsole')" @click="consoleDialogOpen = false">
+            <X :size="20" />
+          </v-btn>
+          <v-toolbar-title id="diagnostics-console-dialog-title">{{ t('diagnostics.console.title') }}</v-toolbar-title>
+          <template #append>
+            <v-btn icon :disabled="p4LogsLoading" :loading="p4LogsLoading" :aria-label="t('diagnostics.actions.refreshLogs')" @click="$emit('refreshLogs')">
+              <RefreshCw :size="18" :class="{ 'is-spinning': p4LogsLoading }" />
+            </v-btn>
+          </template>
+        </v-toolbar>
+        <v-card-text class="diagnostics-console-dialog__content flex-grow-1 pa-4">
+          <pre class="web-console-output web-console-output--fullscreen" tabindex="0">{{ logText }}</pre>
+        </v-card-text>
+      </v-card>
+    </v-dialog>
   </div>
 </template>

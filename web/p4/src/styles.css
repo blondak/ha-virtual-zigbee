@@ -328,16 +328,12 @@ dl {
   white-space: pre;
 }
 
-.web-console-card--maximized {
-  position: fixed;
-  inset: 12px;
-  z-index: 120;
-  grid-template-rows: auto minmax(0, 1fr);
-  max-height: calc(100vh - 24px);
+.diagnostics-console-dialog__content {
+  min-height: 0;
   overflow: hidden;
 }
 
-.web-console-card--maximized .web-console-output {
+.web-console-output--fullscreen {
   height: 100%;
   min-height: 0;
   max-height: none;
