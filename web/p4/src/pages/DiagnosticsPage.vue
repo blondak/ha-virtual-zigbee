@@ -147,7 +147,7 @@ function downloadSnapshot() {
 </script>
 
 <template>
-  <div class="page-stack">
+  <div class="d-flex flex-column ga-6">
     <PageHeader :title="t('diagnostics.title')" :subtitle="t('diagnostics.subtitle')">
       <template #actions>
         <v-btn variant="outlined" size="small" :disabled="loading" :loading="loading" @click="$emit('refresh')">

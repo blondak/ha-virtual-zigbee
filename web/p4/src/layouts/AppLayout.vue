@@ -30,7 +30,7 @@ function navigate(id) {
 </script>
 
 <template>
-  <v-layout class="app-shell" :class="{ 'is-sidebar-collapsed': sidebarCollapsed }">
+  <v-layout>
     <Topbar
       :sidebar-collapsed="sidebarCollapsed"
       :show-logout="showLogout"
@@ -49,8 +49,8 @@ function navigate(id) {
       @close-mobile="mobileMenuOpen = false"
     />
 
-    <v-main class="app-shell__body">
-      <v-container id="main-content" tag="main" class="app-main" fluid tabindex="-1">
+    <v-main class="bg-surface-light">
+      <v-container id="main-content" tag="main" class="py-5 py-md-8" tabindex="-1">
         <slot />
       </v-container>
     </v-main>

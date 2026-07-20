@@ -53,26 +53,27 @@ function onDrawerUpdate(value) {
     tag="aside"
     @update:model-value="onDrawerUpdate"
   >
-    <div class="sidebar__header mobile-only">
-      <v-btn class="sidebar__close mobile-only" variant="text" icon :aria-label="t('common.closeMenu')" @click="$emit('closeMobile')">
-        <X :size="18" />
-      </v-btn>
-    </div>
+    <div class="d-flex flex-column h-100 pa-2">
+      <div class="d-flex d-md-none justify-end">
+        <v-btn variant="text" icon :aria-label="t('common.closeMenu')" @click="$emit('closeMobile')">
+          <X :size="18" />
+        </v-btn>
+      </div>
 
-    <NavigationMenu :items="items" :active-id="activeId" :collapsed="rail" @navigate="$emit('navigate', $event)" />
+      <NavigationMenu :items="items" :active-id="activeId" :collapsed="rail" @navigate="$emit('navigate', $event)" />
 
-    <div class="sidebar__footer">
-      <v-btn
-        class="desktop-only"
-        variant="text"
-        icon
-        :aria-label="collapseLabel"
-        :title="collapseLabel"
-        @click="$emit('toggleCollapsed')"
-      >
-        <PanelLeftOpen v-if="collapsed" :size="18" />
-        <PanelLeftClose v-else :size="18" />
-      </v-btn>
+      <div class="d-none d-md-flex justify-end pt-3">
+        <v-btn
+          variant="text"
+          icon
+          :aria-label="collapseLabel"
+          :title="collapseLabel"
+          @click="$emit('toggleCollapsed')"
+        >
+          <PanelLeftOpen v-if="collapsed" :size="18" />
+          <PanelLeftClose v-else :size="18" />
+        </v-btn>
+      </div>
     </div>
   </v-navigation-drawer>
 </template>

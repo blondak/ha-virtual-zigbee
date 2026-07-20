@@ -410,7 +410,7 @@ function saveRows() {
 </script>
 
 <template>
-  <div class="page-stack">
+  <div class="d-flex flex-column ga-6">
     <PageHeader :title="t('mappings.title')" :subtitle="t('mappings.subtitle')">
       <template #actions>
         <v-btn variant="outlined" :loading="haEntitiesLoading" :disabled="haEntitiesLoading" @click="refreshEntities">

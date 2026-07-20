@@ -1677,20 +1677,20 @@ onBeforeUnmount(() => {
 <template>
   <v-app :theme="theme" class="zigbee-mirror-app">
   <section v-if="!authReady" class="auth-shell">
-    <v-card class="auth-panel">
-      <div class="auth-panel__brand">
-        <span>{{ t('app.context') }}</span>
-        <h1>{{ t('app.name') }}</h1>
+    <v-card width="420" max-width="100%" class="d-flex flex-column ga-4 pa-6">
+      <div class="d-flex flex-column">
+        <span class="text-overline text-medium-emphasis">{{ t('app.context') }}</span>
+        <h1 class="text-h4">{{ t('app.name') }}</h1>
       </div>
-      <p class="auth-panel__status">{{ t('common.loading') }}</p>
+      <p class="text-medium-emphasis">{{ t('common.loading') }}</p>
     </v-card>
   </section>
 
   <section v-else-if="!authAuthenticated" class="auth-shell">
-    <v-card tag="form" class="auth-panel" @submit.prevent="submitAuth">
-      <div class="auth-panel__brand">
-        <span>{{ t('app.context') }}</span>
-        <h1>{{ authConfigured ? t('auth.signIn') : t('auth.createAdminPassword') }}</h1>
+    <v-card tag="form" width="420" max-width="100%" class="d-flex flex-column ga-4 pa-6" @submit.prevent="submitAuth">
+      <div class="d-flex flex-column">
+        <span class="text-overline text-medium-emphasis">{{ t('app.context') }}</span>
+        <h1 class="text-h4">{{ authConfigured ? t('auth.signIn') : t('auth.createAdminPassword') }}</h1>
       </div>
 
       <v-text-field

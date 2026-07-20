@@ -229,7 +229,7 @@ function displayValue(value) {
 </script>
 
 <template>
-  <div class="page-stack">
+  <div class="d-flex flex-column ga-6">
     <PageHeader :title="t('network.title')" :subtitle="t('network.subtitle')">
       <template #actions>
         <v-btn variant="outlined" size="small" :disabled="loading" :loading="loading" @click="$emit('refresh')">

@@ -12,12 +12,12 @@ defineProps({
 </script>
 
 <template>
-  <header class="page-header">
+  <header class="d-flex flex-column flex-sm-row align-sm-center justify-space-between ga-4 py-2">
     <div>
-      <h1>{{ title }}</h1>
-      <p v-if="subtitle">{{ subtitle }}</p>
+      <h1 class="text-h4">{{ title }}</h1>
+      <p v-if="subtitle" class="text-body-1 text-medium-emphasis mt-2">{{ subtitle }}</p>
     </div>
-    <div v-if="$slots.actions" class="page-header__actions">
+    <div v-if="$slots.actions" class="d-flex flex-wrap align-center ga-2">
       <slot name="actions" />
     </div>
   </header>

@@ -25,9 +25,8 @@ function itemLabel(item) {
 </script>
 
 <template>
-  <nav class="navigation-menu" :aria-label="t('navigation.primary')">
+  <nav class="navigation-menu flex-grow-1 overflow-y-auto" :aria-label="t('navigation.primary')">
     <v-list
-      class="navigation-menu__list"
       nav
       color="primary"
       :selected="[activeId]"
@@ -39,7 +38,6 @@ function itemLabel(item) {
         <v-list-item
           v-for="item in group.children || [group]"
           :key="item.id"
-          class="navigation-menu__item"
           :active="item.id === activeId"
           :value="item.id"
           :aria-current="item.id === activeId ? 'page' : undefined"
@@ -47,10 +45,10 @@ function itemLabel(item) {
         >
           <template #prepend>
             <v-badge :model-value="item.attention" color="warning" dot>
-              <component :is="item.icon" class="navigation-menu__icon" :size="20" aria-hidden="true" />
+              <component :is="item.icon" :size="20" aria-hidden="true" />
             </v-badge>
           </template>
-          <v-list-item-title v-if="!collapsed" class="navigation-menu__label">{{ itemLabel(item) }}</v-list-item-title>
+          <v-list-item-title v-if="!collapsed" class="text-truncate">{{ itemLabel(item) }}</v-list-item-title>
           <template v-if="item.attention && !collapsed" #append>
             <v-chip color="warning" size="x-small" variant="tonal">{{ t('navigation.required') }}</v-chip>
           </template>

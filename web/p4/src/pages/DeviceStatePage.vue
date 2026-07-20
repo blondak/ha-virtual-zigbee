@@ -220,7 +220,7 @@ function sendState(device, state) {
 </script>
 
 <template>
-  <div class="page-stack">
+  <div class="d-flex flex-column ga-6">
     <PageHeader :title="t('devices.title')" :subtitle="t('devices.subtitle')" />
 
     <v-alert v-if="error" :title="t('devices.errors.loadTitle')" :text="error" type="error" variant="tonal" role="alert">

@@ -141,7 +141,7 @@ function navigateToAction() {
 </script>
 
 <template>
-  <div class="page-stack">
+  <div class="d-flex flex-column ga-6">
     <PageHeader :title="t('dashboard.title')" :subtitle="t('dashboard.subtitle')" />
 
     <v-skeleton-loader

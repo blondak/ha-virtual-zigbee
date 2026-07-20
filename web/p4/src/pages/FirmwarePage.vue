@@ -290,7 +290,7 @@ function formatBytesPerSecond(value) {
 </script>
 
 <template>
-  <div class="page-stack">
+  <div class="d-flex flex-column ga-6">
     <PageHeader :title="t('firmware.title')" :subtitle="t('firmware.subtitle')" />
 
     <v-card>

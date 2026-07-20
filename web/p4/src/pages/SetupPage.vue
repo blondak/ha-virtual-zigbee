@@ -339,7 +339,7 @@ function confirmCompletionFallback() {
 </script>
 
 <template>
-  <div class="page-stack">
+  <div class="d-flex flex-column ga-6">
     <PageHeader :title="t('setup.title')" :subtitle="t('setup.subtitle')" />
 
     <v-alert

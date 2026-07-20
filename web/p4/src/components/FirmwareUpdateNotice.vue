@@ -18,16 +18,21 @@ const { t } = useI18n({ useScope: 'global' })
 </script>
 
 <template>
-  <section class="update-notice" role="status" aria-live="polite">
-    <div>
-      <strong>{{ t('firmwareNotice.title') }}</strong>
-      <p>{{ t('firmwareNotice.detail', { currentVersion, detectedVersion }) }}</p>
-    </div>
-    <v-btn color="primary" variant="flat" @click="$emit('reload')">
-      <template #prepend>
-        <RefreshCcw :size="17" />
-      </template>
-      {{ t('firmwareNotice.reload') }}
-    </v-btn>
-  </section>
+  <v-alert
+    :title="t('firmwareNotice.title')"
+    :text="t('firmwareNotice.detail', { currentVersion, detectedVersion })"
+    type="info"
+    variant="tonal"
+    role="status"
+    aria-live="polite"
+  >
+    <template #append>
+      <v-btn color="primary" variant="flat" @click="$emit('reload')">
+        <template #prepend>
+          <RefreshCcw :size="17" />
+        </template>
+        {{ t('firmwareNotice.reload') }}
+      </v-btn>
+    </template>
+  </v-alert>
 </template>
