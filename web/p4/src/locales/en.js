@@ -262,6 +262,7 @@ export default {
     hints: {
       entity: 'Select an entity loaded from Home Assistant. Its type is applied automatically.',
       name: 'Displayed name, max 32 characters.',
+      presentation: 'Derived from the Home Assistant entity type.',
       endpoint: 'Stable Zigbee endpoint ID in range 1 to 240.',
       sensorKind: 'Inferred from the Home Assistant device class; change only when needed.',
     },

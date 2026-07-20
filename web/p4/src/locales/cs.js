@@ -262,6 +262,7 @@ export default {
     hints: {
       entity: 'Vyberte entitu načtenou z Home Assistantu. Její typ se použije automaticky.',
       name: 'Zobrazovaný název, nejvýše 32 znaků.',
+      presentation: 'Odvozeno z typu entity Home Assistantu.',
       endpoint: 'Stabilní ID Zigbee endpointu v rozsahu 1 až 240.',
       sensorKind: 'Odvozeno z device class v Home Assistantu; měňte pouze v případě potřeby.',
     },

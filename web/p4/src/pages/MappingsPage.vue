@@ -486,7 +486,7 @@ function saveRows() {
                 :subtitle="row.entityId || t('mappings.mapping.selectEntity')"
               >
                 <template #prepend>
-                  <v-chip size="small" variant="tonal">
+                  <v-chip class="mr-3" size="small" variant="tonal">
                     {{ t('mappings.mapping.endpointShort', { id: row.endpointId }) }}
                   </v-chip>
                 </template>
@@ -550,19 +550,19 @@ function saveRows() {
                 </v-col>
 
                 <v-col cols="12" md="5">
-                  <v-list-item
-                    border
-                    rounded
-                    lines="two"
-                    :title="t('mappings.fields.presentation')"
-                    :subtitle="domainZigbeeTarget(row.domain)"
+                  <v-text-field
+                    :model-value="domainZigbeeTarget(row.domain)"
+                    :label="t('mappings.fields.presentation')"
+                    :hint="t('mappings.hints.presentation')"
+                    persistent-hint
+                    readonly
                   >
-                    <template #append>
+                    <template #append-inner>
                       <v-chip size="small" color="secondary" variant="tonal">
                         {{ domainLabel(row.domain) }}
                       </v-chip>
                     </template>
-                  </v-list-item>
+                  </v-text-field>
                 </v-col>
               </v-row>
 

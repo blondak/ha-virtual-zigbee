@@ -298,7 +298,7 @@ test('mappings load Home Assistant entities and prefill a new endpoint', async (
 
   await expect(entityField).toHaveValue('Kitchen plug (switch.kitchen_plug)')
   await expect(page.getByLabel('Name')).toHaveValue('Kitchen plug')
-  await expect(page.getByText('Zigbee outlet', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('Zigbee presentation')).toHaveValue('Zigbee outlet')
   await expect(page.getByLabel('Endpoint ID')).toHaveCount(0)
 
   await page.getByRole('button', { name: 'User preferences' }).click()
