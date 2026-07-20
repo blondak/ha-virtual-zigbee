@@ -1,0 +1,206 @@
+import { expect, test } from '@playwright/test'
+
+const apiPayloads = {
+  '/api/auth/status': {
+    configured: true,
+    authenticated: true,
+    csrfToken: 'playwright-token',
+    passwordMinLength: 8,
+  },
+  '/api/health': {
+    ok: true,
+    version: '0.1.0+playwright',
+    ha: 'connected',
+    zigbeeLink: 'usb',
+    h2LinkTransport: 'usb',
+    build: {
+      compact: 'playwright',
+      timestamp: '2026-07-20T13:13:24+02:00',
+    },
+  },
+  '/api/config': {
+    setupRequired: false,
+    config: {
+      ha: {
+        tokenConfigured: true,
+      },
+      mappings: [
+        {
+          endpointId: 1,
+          entityType: 'light',
+          entityId: 'light.demo',
+          label: 'Demo light',
+        },
+      ],
+    },
+  },
+  '/api/ota/status': {
+    ok: true,
+    state: 'idle',
+    app: {
+      version: '0.1.0+playwright',
+    },
+  },
+  '/api/h2/link-config': {
+    transport: 'usb',
+    requiresRestart: false,
+  },
+  '/api/h2/status': {
+    reachable: true,
+    firmware: {
+      version: '0.1.0+playwright',
+    },
+    zigbee: {
+      started: true,
+      joined: true,
+      pairingActive: false,
+      pairingRequested: false,
+      restartRequired: false,
+      waitingForConfig: false,
+      scan: {
+        active: false,
+        networks: [],
+      },
+    },
+  },
+  '/api/network': {
+    status: {
+      linkUp: true,
+      ipv4: '192.168.1.20',
+    },
+    config: {
+      mode: 'dhcp',
+      restartRequired: false,
+    },
+  },
+  '/api/p4/usb/devices': {
+    ok: true,
+    devices: [],
+  },
+  '/api/devices': {
+    ok: true,
+    haConfigured: true,
+    count: 1,
+    controllableCount: 1,
+    devices: [
+      {
+        endpointId: 1,
+        domain: 'light',
+        name: 'Demo light',
+        entityId: 'light.demo',
+        state: 'on',
+        on: true,
+        available: true,
+        controllable: true,
+        ha: {
+          ok: true,
+        },
+      },
+    ],
+  },
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url())
+    const payload = apiPayloads[url.pathname] ?? { ok: true }
+
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(payload),
+    })
+  })
+})
+
+test('app shell keeps drawer below the top app bar', async ({ page }, testInfo) => {
+  await page.goto('/#overview')
+
+  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
+  await expect(page.locator('.topbar')).toBeVisible()
+
+  if (testInfo.project.name.includes('mobile')) {
+    await page.getByRole('button', { name: 'Open menu' }).click()
+  }
+
+  const topbar = page.locator('.topbar')
+  const drawer = page.locator('.sidebar')
+  await expect(drawer).toBeVisible()
+
+  const topbarBox = await topbar.boundingBox()
+  const drawerBox = await drawer.boundingBox()
+
+  if (!topbarBox || !drawerBox) {
+    throw new Error('App shell layout boxes were not available')
+  }
+
+  expect(drawerBox.y).toBeGreaterThanOrEqual(topbarBox.y + topbarBox.height - 1)
+  await expect(page.locator('.navigation-menu [aria-current="page"]')).toContainText('Dashboard')
+})
+
+test('setup page renders readiness cards', async ({ page }) => {
+  await page.goto('/#setup')
+
+  await expect(page.getByRole('heading', { name: 'Setup' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Setup readiness' })).toBeVisible()
+  await expect(page.locator('.setup-dashboard-grid .dashboard-summary-card')).toHaveCount(5)
+  await expect(page.locator('.panel-card .v-card-title').filter({ hasText: 'Home Assistant' })).toBeVisible()
+})
+
+test('bridge status cards stay consistent across pages', async ({ page }) => {
+  const sharedStatuses = [
+    'Home Assistant: Connected',
+    'H2 radio: Online',
+    'Zigbee: connected',
+  ]
+
+  for (const route of ['overview', 'setup', 'devices']) {
+    await page.goto(`/#${route}`)
+    for (const status of sharedStatuses) {
+      await expect(page.getByRole('article', { name: status })).toBeVisible()
+    }
+  }
+
+  for (const route of ['overview', 'setup']) {
+    await page.goto(`/#${route}`)
+    await expect(page.getByRole('article', { name: 'P4 host: Online' })).toBeVisible()
+  }
+})
+
+test('setup advanced connection can expand and toggle hostname checkbox', async ({ page }) => {
+  await page.goto('/#setup')
+
+  await page.getByRole('button', { name: 'Advanced connection' }).click()
+  const checkbox = page.getByRole('checkbox', { name: 'Skip hostname check' })
+  const visualBox = page.locator('.setup-checkbox .v-selection-control__input')
+
+  await expect(checkbox).toBeVisible()
+  await expect(visualBox).toBeVisible()
+  await expect(checkbox).not.toBeChecked()
+  const uncheckedColor = await visualBox.evaluate((element) => getComputedStyle(element, '::after').backgroundColor)
+  await checkbox.check()
+  await expect(checkbox).toBeChecked()
+  const checkedColor = await visualBox.evaluate((element) => getComputedStyle(element, '::after').backgroundColor)
+  expect(checkedColor).not.toBe(uncheckedColor)
+})
+
+test('setup backup file input has visible prepend affordance', async ({ page }) => {
+  await page.goto('/#setup')
+
+  await expect(page.locator('.setup-file-input .v-field__prepend-inner svg')).toBeVisible()
+  await expect(page.locator('.setup-file-input input[type="file"]')).toBeAttached()
+  await expect(page.getByRole('button', { name: 'Backup file prepended action' })).toHaveCount(0)
+})
+
+test('devices page uses dashboard-style state cards', async ({ page }) => {
+  await page.goto('/#devices')
+
+  await expect(page.getByRole('heading', { name: 'Devices' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Device summary' }).locator('.dashboard-summary-card')).toHaveCount(5)
+  await expect(page.getByRole('article', { name: 'Home Assistant: Connected' })).toBeVisible()
+  await expect(page.getByRole('article', { name: 'H2 radio: Online' })).toBeVisible()
+  await expect(page.getByRole('article', { name: 'Zigbee: connected' })).toBeVisible()
+  await expect(page.locator('.device-state-card')).toHaveCount(1)
+  await expect(page.locator('.device-state-card')).toContainText('Demo light')
+  await expect(page.getByRole('button', { name: 'Turn off Demo light' })).toBeVisible()
+})

@@ -2,15 +2,15 @@ import { computed, readonly, ref, watch } from 'vue'
 
 const storageKey = 'zigbee-mirror-theme'
 const theme = ref('light')
-const userTheme = ref('')
+const themeMode = ref('auto')
 let initialized = false
 
 function readStoredTheme() {
   try {
     const stored = window.localStorage.getItem(storageKey)
-    return stored === 'dark' || stored === 'light' ? stored : ''
+    return stored === 'dark' || stored === 'light' || stored === 'auto' ? stored : 'auto'
   } catch {
-    return ''
+    return 'auto'
   }
 }
 
@@ -22,20 +22,17 @@ function writeStoredTheme(value) {
   }
 }
 
-function removeStoredTheme() {
-  try {
-    window.localStorage.removeItem(storageKey)
-  } catch {
-    // Theme persistence is best-effort only.
-  }
-}
-
 function systemTheme() {
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
 
+function resolvedThemeForMode(value) {
+  return value === 'auto' ? systemTheme() : value
+}
+
 function applyTheme(value) {
-  document.documentElement.dataset.theme = value
+  document.documentElement.classList.toggle('v-theme--light', value === 'light')
+  document.documentElement.classList.toggle('v-theme--dark', value === 'dark')
   document.documentElement.style.colorScheme = value
 }
 
@@ -45,14 +42,14 @@ function initTheme() {
   }
 
   initialized = true
-  userTheme.value = readStoredTheme()
-  theme.value = userTheme.value || systemTheme()
+  themeMode.value = readStoredTheme()
+  theme.value = resolvedThemeForMode(themeMode.value)
 
   watch(theme, applyTheme, { immediate: true })
 
   const mediaQuery = window.matchMedia?.('(prefers-color-scheme: dark)')
   mediaQuery?.addEventListener('change', () => {
-    if (!userTheme.value) {
+    if (themeMode.value === 'auto') {
       theme.value = systemTheme()
     }
   })
@@ -62,15 +59,9 @@ export function useTheme() {
   initTheme()
 
   function setTheme(value) {
-    userTheme.value = value
-    theme.value = value
-    writeStoredTheme(value)
-  }
-
-  function resetTheme() {
-    userTheme.value = ''
-    removeStoredTheme()
-    theme.value = systemTheme()
+    themeMode.value = value === 'dark' || value === 'light' ? value : 'auto'
+    theme.value = resolvedThemeForMode(themeMode.value)
+    writeStoredTheme(themeMode.value)
   }
 
   function toggleTheme() {
@@ -79,10 +70,10 @@ export function useTheme() {
 
   return {
     theme: readonly(theme),
+    themeMode: readonly(themeMode),
     isDark: computed(() => theme.value === 'dark'),
-    hasUserTheme: computed(() => Boolean(userTheme.value)),
+    isAutoTheme: computed(() => themeMode.value === 'auto'),
     setTheme,
-    resetTheme,
     toggleTheme,
   }
 }

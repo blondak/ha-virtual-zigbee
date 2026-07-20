@@ -588,7 +588,7 @@ function usbClassLabel(device) {
 
     <v-row dense align="start">
       <v-col cols="12" md="6">
-      <v-card class="panel-card" variant="flat">
+      <v-card class="panel-card">
         <v-card-item>
           <v-card-title>Home Assistant</v-card-title>
         </v-card-item>
@@ -618,7 +618,7 @@ function usbClassLabel(device) {
       </v-col>
 
       <v-col cols="12" md="6">
-      <v-card class="panel-card" variant="flat">
+      <v-card class="panel-card">
         <v-card-item>
           <v-card-title>Zigbee</v-card-title>
         </v-card-item>
@@ -774,7 +774,7 @@ function usbClassLabel(device) {
       </v-col>
 
       <v-col cols="12" md="6">
-      <v-card class="panel-card" variant="flat">
+      <v-card class="panel-card">
         <v-card-item>
           <v-card-title>H2 Transport</v-card-title>
           <v-card-subtitle>P4 to H2 runtime link</v-card-subtitle>
@@ -854,7 +854,7 @@ function usbClassLabel(device) {
       </v-col>
 
       <v-col cols="12" md="6">
-      <v-card class="panel-card" variant="flat">
+      <v-card class="panel-card">
         <v-card-item>
           <v-card-title>H2 Runtime Status</v-card-title>
           <v-card-subtitle>Live response from the H2 UART agent</v-card-subtitle>
@@ -930,7 +930,7 @@ function usbClassLabel(device) {
       </v-col>
 
       <v-col v-if="debugMode" cols="12" md="6">
-      <v-card class="panel-card" variant="flat">
+      <v-card class="panel-card">
         <v-card-item>
           <v-card-title>P4 USB Devices</v-card-title>
           <v-card-subtitle>Devices enumerated by the P4 USB host</v-card-subtitle>
@@ -1012,7 +1012,7 @@ function usbClassLabel(device) {
       </v-col>
 
       <v-col v-if="debugMode" cols="12" md="6">
-      <v-card class="panel-card" variant="flat">
+      <v-card class="panel-card">
         <v-card-item>
           <v-card-title>Raw H2 Link State</v-card-title>
         </v-card-item>
@@ -1023,7 +1023,7 @@ function usbClassLabel(device) {
       </v-col>
 
       <v-col v-if="debugMode" cols="12" md="6">
-      <v-card class="panel-card" variant="flat">
+      <v-card class="panel-card">
         <v-card-item>
           <v-card-title>Raw H2 Runtime State</v-card-title>
         </v-card-item>

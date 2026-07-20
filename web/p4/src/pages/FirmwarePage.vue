@@ -300,7 +300,7 @@ function formatBytesPerSecond(value) {
 
     <v-row dense tag="section" aria-label="Firmware summary">
       <v-col cols="12" sm="6" lg="3">
-        <v-card tag="article" class="summary-tile" variant="flat">
+        <v-card tag="article" class="summary-tile">
           <span>P4 firmware</span>
           <strong>{{ p4Version }}</strong>
           <small>{{ p4Build.compact || p4Build.timestamp || '-' }}</small>
@@ -308,7 +308,7 @@ function formatBytesPerSecond(value) {
         </v-card>
       </v-col>
       <v-col cols="12" sm="6" lg="3">
-        <v-card tag="article" class="summary-tile" variant="flat">
+        <v-card tag="article" class="summary-tile">
           <span>H2 firmware</span>
           <strong>{{ h2Version }}</strong>
           <small>{{ h2Firmware.buildTimestamp || h2Status?.message || '-' }}</small>
@@ -316,7 +316,7 @@ function formatBytesPerSecond(value) {
         </v-card>
       </v-col>
       <v-col cols="12" sm="6" lg="3">
-        <v-card tag="article" class="summary-tile" variant="flat">
+        <v-card tag="article" class="summary-tile">
           <span>H2 flasher</span>
           <strong>{{ h2FlashSupported ? 'Ready' : 'Pending' }}</strong>
           <small>{{ h2Link?.transport || '-' }}</small>
@@ -324,7 +324,7 @@ function formatBytesPerSecond(value) {
         </v-card>
       </v-col>
       <v-col cols="12" sm="6" lg="3">
-        <v-card tag="article" class="summary-tile" variant="flat">
+        <v-card tag="article" class="summary-tile">
           <span>Next partition</span>
           <strong>{{ ota?.next?.label || '-' }}</strong>
           <small>{{ ota?.next ? formatBytes(ota.next.size) : '-' }}</small>
@@ -335,7 +335,7 @@ function formatBytesPerSecond(value) {
 
     <v-row dense align="start">
       <v-col cols="12" md="6">
-      <v-card class="panel-card" variant="flat">
+      <v-card class="panel-card">
         <v-card-item>
           <v-card-title>P4 Status</v-card-title>
         </v-card-item>
@@ -371,7 +371,7 @@ function formatBytesPerSecond(value) {
       </v-col>
 
       <v-col cols="12" md="6">
-      <v-card class="panel-card" variant="flat">
+      <v-card class="panel-card">
         <v-card-item>
           <v-card-title>P4 Firmware Upload</v-card-title>
           <v-card-subtitle>ESP32-P4 application image</v-card-subtitle>
@@ -405,7 +405,7 @@ function formatBytesPerSecond(value) {
       </v-col>
 
       <v-col cols="12" md="6">
-      <v-card class="panel-card" variant="flat">
+      <v-card class="panel-card">
         <v-card-item>
           <v-card-title>H2 Status</v-card-title>
         </v-card-item>
@@ -441,7 +441,7 @@ function formatBytesPerSecond(value) {
       </v-col>
 
       <v-col cols="12" md="6">
-      <v-card class="panel-card" variant="flat">
+      <v-card class="panel-card">
         <v-card-item>
           <v-card-title>H2 Firmware Upload</v-card-title>
           <v-card-subtitle>ESP32-H2 application image</v-card-subtitle>
@@ -513,7 +513,7 @@ function formatBytesPerSecond(value) {
       </v-col>
     </v-row>
 
-    <v-card v-if="debugMode" class="panel-card" variant="flat">
+    <v-card v-if="debugMode" class="panel-card">
       <v-card-item>
         <v-card-title>Raw OTA Status</v-card-title>
       </v-card-item>

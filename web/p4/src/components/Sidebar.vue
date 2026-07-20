@@ -1,5 +1,5 @@
 <script setup>
-import { Cpu, PanelLeftClose, PanelLeftOpen, X } from '@lucide/vue'
+import { PanelLeftClose, PanelLeftOpen, X } from '@lucide/vue'
 import { computed } from 'vue'
 import { useDisplay } from 'vuetify'
 import NavigationMenu from './NavigationMenu.vue'
@@ -46,17 +46,13 @@ function onDrawerUpdate(value) {
     :temporary="smAndDown"
     :width="268"
     :rail-width="82"
+    name="sidebar"
+    order="1"
     tag="aside"
     @update:model-value="onDrawerUpdate"
   >
-    <div class="sidebar__brand">
-      <span class="sidebar__brand-mark" aria-hidden="true">
-        <Cpu :size="22" />
-      </span>
-      <div v-if="!rail" class="sidebar__brand-text">
-        <strong>Zigbee Mirror</strong>
-        <span>ESP32-P4</span>
-      </div>
+    <div class="sidebar__header">
+      <v-list-subheader v-if="!rail">Application</v-list-subheader>
       <v-btn class="sidebar__close mobile-only" variant="text" icon aria-label="Close menu" @click="$emit('closeMobile')">
         <X :size="18" />
       </v-btn>

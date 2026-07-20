@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { Plus, RefreshCw, Save, Trash2 } from '@lucide/vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import { toneColor } from '../utils/vuetifyTone'
@@ -46,10 +46,9 @@ const emit = defineEmits({
 
 const domainOptions = ['switch', 'light', 'sensor', 'binary_sensor']
 const sensorKindOptions = ['generic', 'temperature', 'humidity', 'illuminance', 'battery']
-const maxEntityPickerResults = 80
+const entityFilterKeys = ['title', 'value', 'raw.name', 'raw.entityId', 'raw.state', 'raw.deviceClass', 'raw.sensorKind']
 const rows = ref([])
-const entityPickerOpenIndex = ref(-1)
-const entitySearchText = ref({})
+const autoEntityLoadRequested = ref(false)
 
 const domainDescriptors = {
   switch: {
@@ -98,12 +97,14 @@ const loadedEntityCount = computed(() => {
 })
 const workflowItems = computed(() => [
   {
-    label: '1. Load HA entities',
-    value: props.haEntitiesLoading ? 'Loading' : loadedEntityCount.value > 0 ? `${loadedEntityCount.value} loaded` : 'Manual entry',
+    label: '1. HA entities',
+    value: props.haEntitiesLoading ? 'Loading' : loadedEntityCount.value > 0 ? `${loadedEntityCount.value} loaded` : 'Manual fallback',
     detail: loadedEntityCount.value > 0
       ? 'Entity picker can search loaded Home Assistant entities.'
-      : 'Load entities for faster selection, or type entity IDs manually.',
-    tone: loadedEntityCount.value > 0 ? 'success' : 'neutral',
+      : props.haEntitiesLoading
+        ? 'Loading entity list from Home Assistant for searchable selection.'
+        : 'Entity loading is unavailable; type entity IDs manually or retry loading.',
+    tone: loadedEntityCount.value > 0 ? 'success' : props.haEntitiesLoading ? 'warning' : 'neutral',
   },
   {
     label: '2. Map endpoints',
@@ -135,10 +136,13 @@ watch(
   () => mappings.value,
   (nextMappings) => {
     rows.value = normalizeRows(nextMappings)
-    resetEntityPickerState()
   },
   { immediate: true, deep: true },
 )
+
+onMounted(() => {
+  requestEntitiesForMapping()
+})
 
 function normalizeRows(source) {
   return (Array.isArray(source) ? source : []).map((mapping) => ({
@@ -192,15 +196,9 @@ function addRow() {
 
 function removeRow(index) {
   rows.value = rows.value.filter((_, rowIndex) => rowIndex !== index)
-  resetEntityPickerState()
 }
 
-function resetEntityPickerState() {
-  entityPickerOpenIndex.value = -1
-  entitySearchText.value = {}
-}
-
-function onDomainChange(row, index) {
+function onDomainChange(row) {
   const oldEntityId = row.entityId
 
   if (row.domain !== 'sensor') {
@@ -214,15 +212,20 @@ function onDomainChange(row, index) {
     }
     onEntityChange(row)
   }
-  entitySearchText.value = {
-    ...entitySearchText.value,
-    [index]: row.entityId,
-  }
 }
 
 function entitiesForDomain(domain) {
   const entities = props.haEntities?.[domain]
   return Array.isArray(entities) ? entities : []
+}
+
+function requestEntitiesForMapping() {
+  if (autoEntityLoadRequested.value || props.haEntitiesLoading || loadedEntityCount.value > 0) {
+    return
+  }
+
+  autoEntityLoadRequested.value = true
+  emit('refreshEntities')
 }
 
 function defaultEntityIdForDomain(domain) {
@@ -231,10 +234,6 @@ function defaultEntityIdForDomain(domain) {
 
 function entityOptionsForRow(row) {
   const entities = entitiesForDomain(row.domain)
-  if (entities.length === 0) {
-    return []
-  }
-
   if (!row.entityId || entities.some((entity) => entity.entityId === row.entityId)) {
     return entities
   }
@@ -251,13 +250,56 @@ function entityOptionsForRow(row) {
   ]
 }
 
-function entityOptionLabel(entity) {
-  const name = entity.name && entity.name !== entity.entityId ? `${entity.name} (${entity.entityId})` : entity.entityId
-  return entity.state ? `${name} - ${entity.state}` : name
+function hasLoadedEntitiesForRow(row) {
+  return entitiesForDomain(row.domain).length > 0
 }
 
-function entityOptionMeta(entity) {
-  const parts = [entity.entityId]
+function entityFieldHint(row) {
+  const detail = domainDetail(row.domain)
+  if (props.haEntitiesLoading) {
+    return `${detail} Loading Home Assistant entities...`
+  }
+  if (!hasLoadedEntitiesForRow(row)) {
+    return `${detail} Type an entity ID manually, or retry loading HA entities.`
+  }
+  return detail
+}
+
+function entityOptionSource(option) {
+  return option?.raw ?? option
+}
+
+function entityOptionTitle(option) {
+  const entity = entityOptionSource(option)
+  if (!entity) {
+    return option?.title ?? ''
+  }
+  if (typeof entity === 'string') {
+    return entity
+  }
+  return entity.entityId || entity.value || entity.title || ''
+}
+
+function entityOptionDisplayTitle(option) {
+  const entity = entityOptionSource(option)
+  if (!entity) {
+    return option?.title ?? ''
+  }
+  if (typeof entity === 'string') {
+    return entity
+  }
+  return entity.name || entity.entityId || entity.title || option?.title || ''
+}
+
+function entityOptionMeta(option) {
+  const entity = entityOptionSource(option)
+  if (!entity) {
+    return ''
+  }
+  if (typeof entity === 'string') {
+    return entity
+  }
+  const parts = [entity.entityId || entity.value || entity.title]
   if (entity.state) {
     parts.push(entity.state)
   }
@@ -267,99 +309,42 @@ function entityOptionMeta(entity) {
   return parts.join(' - ')
 }
 
-function normalizedEntitySearch(value) {
-  return String(value ?? '').trim().toLowerCase()
-}
-
-function entitySearchValue(index, row) {
-  return Object.prototype.hasOwnProperty.call(entitySearchText.value, index)
-    ? entitySearchText.value[index]
-    : row.entityId
-}
-
-function entityMatchesSearch(entity, query) {
-  if (!query) {
-    return true
+function entityIdFromAutocompleteValue(value) {
+  if (typeof value === 'string') {
+    return value
   }
-  return [
-    entity.entityId,
-    entity.name,
-    entity.state,
-    entity.deviceClass,
-    entity.unit,
-    entity.sensorKind,
-  ]
-    .filter(Boolean)
-    .some((value) => String(value).toLowerCase().includes(query))
-}
-
-function filteredEntityOptionsForRow(row, index) {
-  const query = normalizedEntitySearch(entitySearchValue(index, row))
-  return entityOptionsForRow(row).filter((entity) => entityMatchesSearch(entity, query))
-}
-
-function visibleEntityOptionsForRow(row, index) {
-  return filteredEntityOptionsForRow(row, index).slice(0, maxEntityPickerResults)
-}
-
-function hiddenEntityResultCount(row, index) {
-  return Math.max(0, filteredEntityOptionsForRow(row, index).length - maxEntityPickerResults)
-}
-
-function openEntityPicker(index) {
-  entityPickerOpenIndex.value = index
-  entitySearchText.value = {
-    ...entitySearchText.value,
-    [index]: '',
+  if (typeof value?.entityId === 'string') {
+    return value.entityId
   }
-}
-
-function entityPickerInputId(index) {
-  return `mapping-entity-${index}`
-}
-
-function entityPickerListId(index) {
-  return `mapping-entity-list-${index}`
-}
-
-function closeEntityPicker(index) {
-  if (entityPickerOpenIndex.value === index) {
-    entityPickerOpenIndex.value = -1
+  if (typeof value?.value === 'string') {
+    return value.value
   }
-}
-
-function onEntitySearchInput(index, event) {
-  entitySearchText.value = {
-    ...entitySearchText.value,
-    [index]: event.target.value,
+  if (value?.raw) {
+    return entityIdFromAutocompleteValue(value.raw)
   }
-}
-
-function commitEntitySearch(row, index) {
-  const query = String(entitySearchText.value[index] ?? '').trim()
-  if (query && query !== row.entityId) {
-    row.entityId = query
-    onEntityChange(row)
+  if (typeof value?.title === 'string') {
+    return value.title
   }
-  const next = { ...entitySearchText.value }
-  delete next[index]
-  entitySearchText.value = next
-  closeEntityPicker(index)
+  return ''
 }
 
-function cancelEntitySearch(index) {
-  const next = { ...entitySearchText.value }
-  delete next[index]
-  entitySearchText.value = next
-  closeEntityPicker(index)
+function onEntityAutocompleteChange(row, value) {
+  row.entityId = entityIdFromAutocompleteValue(value).trim()
+  row.entitySearchText = row.entityId
+  onEntityChange(row)
 }
 
-function selectEntity(row, index, entity) {
-  row.entityId = entity.entityId
-  const next = { ...entitySearchText.value }
-  delete next[index]
-  entitySearchText.value = next
-  closeEntityPicker(index)
+function onEntitySearch(row, value) {
+  row.entitySearchText = value ?? ''
+}
+
+function commitEntitySearch(row) {
+  const entityId = String(row.entitySearchText ?? '').trim()
+  if (!entityId || entityId === row.entityId) {
+    return
+  }
+
+  row.entityId = entityId
   onEntityChange(row)
 }
 
@@ -444,7 +429,7 @@ function saveRows() {
 
     <v-row dense tag="section" aria-label="Mapping workflow">
       <v-col v-for="item in workflowItems" :key="item.label" cols="12" md="4">
-        <v-card tag="article" class="workflow-step-card" variant="flat">
+        <v-card tag="article" class="workflow-step-card">
           <v-chip size="small" :color="toneColor(item.tone)">{{ item.tone === 'success' ? 'ready' : item.tone }}</v-chip>
           <span>{{ item.label }}</span>
           <strong>{{ item.value }}</strong>
@@ -455,7 +440,7 @@ function saveRows() {
 
     <v-row dense tag="section" aria-label="Mapping summary">
       <v-col v-for="item in domainItems" :key="item.label" cols="12" sm="6" lg="3">
-        <v-card tag="article" class="summary-tile" variant="flat">
+        <v-card tag="article" class="summary-tile">
           <span>{{ domainLabel(item.label) }}</span>
           <strong>{{ item.value }}</strong>
           <small>{{ domainZigbeeTarget(item.label) }}</small>
@@ -466,7 +451,7 @@ function saveRows() {
       </v-col>
     </v-row>
 
-    <v-card class="panel-card" variant="flat">
+    <v-card class="panel-card">
       <v-card-item>
         <v-card-title>Endpoint Plan</v-card-title>
         <v-card-subtitle>Select the HA domain first; it controls the Zigbee device type.</v-card-subtitle>
@@ -505,7 +490,7 @@ function saveRows() {
       />
 
       <div v-else class="mapping-editor">
-        <article v-for="(row, index) in rows" :key="`${index}-${row.entityId}`" class="mapping-editor-row">
+        <article v-for="(row, index) in rows" :key="`${index}-${row.endpointId}`" class="mapping-editor-row">
           <header class="mapping-editor-row__summary">
             <div>
               <v-chip size="small" color="secondary">{{ domainLabel(row.domain) }}</v-chip>
@@ -519,62 +504,38 @@ function saveRows() {
 
           <v-text-field v-model.number="row.endpointId" label="Endpoint" type="number" min="1" max="240" :disabled="saving" hint="Stable Zigbee endpoint ID." persistent-hint />
 
-          <v-select v-model="row.domain" label="Domain" :items="domainOptions" :item-title="domainLabel" :disabled="saving" :hint="domainZigbeeTarget(row.domain)" persistent-hint @update:model-value="onDomainChange(row, index)" />
+          <v-select v-model="row.domain" label="Domain" :items="domainOptions" :item-title="domainLabel" :disabled="saving" :hint="domainZigbeeTarget(row.domain)" persistent-hint @update:model-value="onDomainChange(row)" />
 
           <v-select v-model="row.sensorKind" label="Sensor kind" :items="sensorKindOptions" :disabled="saving || row.domain !== 'sensor'" :hint="row.domain === 'sensor' ? 'Controls the future Zigbee sensor type.' : 'Only used by sensor mappings.'" persistent-hint />
 
           <v-text-field v-model.trim="row.name" label="Name" maxlength="32" :disabled="saving" hint="Displayed name, max 32 characters." persistent-hint />
 
-          <div class="form-field mapping-editor-row__entity">
-            <span>Entity ID</span>
-            <div
-              v-if="entityOptionsForRow(row).length > 0"
-              class="entity-picker"
-              :class="{ 'is-open': entityPickerOpenIndex === index }"
-              role="combobox"
-              :aria-expanded="entityPickerOpenIndex === index ? 'true' : 'false'"
-              aria-haspopup="listbox"
-              :aria-controls="entityPickerListId(index)"
-            >
-              <input
-                :id="entityPickerInputId(index)"
-                type="text"
-                :value="entitySearchValue(index, row)"
-                maxlength="96"
-                autocomplete="off"
-                :disabled="saving"
-                placeholder="Filter entity"
-                @focus="openEntityPicker(index)"
-                @input="onEntitySearchInput(index, $event)"
-                @keydown.enter.prevent="commitEntitySearch(row, index)"
-                @keydown.esc.prevent="cancelEntitySearch(index)"
-                @blur="commitEntitySearch(row, index)"
-              />
-              <div v-if="entityPickerOpenIndex === index" :id="entityPickerListId(index)" class="entity-picker__menu" role="listbox">
-                <button
-                  v-for="entity in visibleEntityOptionsForRow(row, index)"
-                  :key="entity.entityId"
-                  type="button"
-                  class="entity-picker__option"
-                  :class="{ 'is-selected': entity.entityId === row.entityId }"
-                  role="option"
-                  :aria-selected="entity.entityId === row.entityId ? 'true' : 'false'"
-                  @mousedown.prevent="selectEntity(row, index, entity)"
-                >
-                  <strong>{{ entity.name || entity.entityId }}</strong>
-                  <span>{{ entityOptionMeta(entity) }}</span>
-                </button>
-                <div v-if="filteredEntityOptionsForRow(row, index).length === 0" class="entity-picker__empty">
-                  No matching entities
-                </div>
-                <div v-else-if="hiddenEntityResultCount(row, index) > 0" class="entity-picker__empty">
-                  {{ hiddenEntityResultCount(row, index) }} more results hidden
-                </div>
-              </div>
-            </div>
-            <input v-else v-model.trim="row.entityId" type="text" maxlength="96" :disabled="saving" />
-            <small class="field-hint">{{ domainDetail(row.domain) }}</small>
-          </div>
+          <v-autocomplete
+            class="mapping-editor-row__entity"
+            :model-value="row.entityId"
+            label="Entity ID"
+            :items="entityOptionsForRow(row)"
+            :item-title="entityOptionTitle"
+            item-value="entityId"
+            :filter-keys="entityFilterKeys"
+            maxlength="96"
+            autocomplete="off"
+            :disabled="saving || haEntitiesLoading"
+            :loading="haEntitiesLoading"
+            placeholder="Search entity"
+            :hint="entityFieldHint(row)"
+            persistent-hint
+            clearable
+            no-data-text="No matching entities"
+            @update:model-value="onEntityAutocompleteChange(row, $event)"
+            @update:search="onEntitySearch(row, $event)"
+            @update:focused="!$event && commitEntitySearch(row)"
+            @keydown.enter.prevent="commitEntitySearch(row)"
+          >
+            <template #item="{ props: itemProps, item }">
+              <v-list-item v-bind="itemProps" :title="entityOptionDisplayTitle(item)" :subtitle="entityOptionMeta(item)" />
+            </template>
+          </v-autocomplete>
         </article>
       </div>
 
@@ -585,7 +546,7 @@ function saveRows() {
       </v-card-text>
     </v-card>
 
-    <v-card v-if="advancedMode" class="panel-card" variant="flat">
+    <v-card v-if="advancedMode" class="panel-card">
       <v-card-item>
         <v-card-title>Validation</v-card-title>
       </v-card-item>

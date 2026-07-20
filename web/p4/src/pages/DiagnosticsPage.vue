@@ -208,7 +208,7 @@ onBeforeUnmount(() => {
       </v-col>
     </v-row>
 
-    <v-card class="panel-card" variant="flat">
+    <v-card class="panel-card">
       <v-card-item>
         <v-card-title>Network</v-card-title>
       </v-card-item>
@@ -260,7 +260,6 @@ onBeforeUnmount(() => {
 
     <v-card
       class="panel-card web-console-card"
-      variant="flat"
       :class="{ 'web-console-card--maximized': p4ConsoleMaximized }"
     >
       <v-card-item>
@@ -307,7 +306,7 @@ onBeforeUnmount(() => {
 
     <v-row dense>
       <v-col v-for="payload in payloads" :key="payload.title" cols="12" md="6">
-        <v-card class="panel-card" variant="flat">
+        <v-card class="panel-card">
           <v-card-item>
             <v-card-title>{{ payload.title }}</v-card-title>
           </v-card-item>

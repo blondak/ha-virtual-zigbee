@@ -1554,7 +1554,7 @@ onBeforeUnmount(() => {
 <template>
   <v-app :theme="theme" class="zigbee-mirror-app">
   <section v-if="!authReady" class="auth-shell">
-    <v-card class="auth-panel" variant="flat">
+    <v-card class="auth-panel">
       <div class="auth-panel__brand">
         <span>TaHoma + Home Assistant</span>
         <h1>Zigbee Mirror</h1>
@@ -1564,7 +1564,7 @@ onBeforeUnmount(() => {
   </section>
 
   <section v-else-if="!authAuthenticated" class="auth-shell">
-    <v-card tag="form" class="auth-panel" variant="flat" @submit.prevent="submitAuth">
+    <v-card tag="form" class="auth-panel" @submit.prevent="submitAuth">
       <div class="auth-panel__brand">
         <span>TaHoma + Home Assistant</span>
         <h1>{{ authConfigured ? 'Sign in' : 'Create admin password' }}</h1>
@@ -1626,7 +1626,6 @@ onBeforeUnmount(() => {
       :ota="ota"
       :loading="loading"
       @navigate="setActivePage"
-      @refresh="load"
     />
 
     <SetupPage
@@ -1673,6 +1672,7 @@ onBeforeUnmount(() => {
       :device-states="deviceStates"
       :config="config"
       :health="health"
+      :h2-link="h2Link"
       :h2-status="h2Status"
       :loading="deviceStatesLoading"
       :error="deviceStatesError"

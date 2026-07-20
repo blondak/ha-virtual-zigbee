@@ -12,6 +12,8 @@ node_modules/
 compile_commands.json
 firmware/*/compile_commands.json
 web/p4/dist/
+web/p4/playwright-report/
+web/p4/test-results/
 firmware/*/managed_components/
 firmware/*/sdkconfig.*
 !firmware/*/sdkconfig.defaults

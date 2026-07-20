@@ -41,16 +41,6 @@ function navigate(id) {
 
 <template>
   <v-layout class="app-shell" :class="{ 'is-sidebar-collapsed': sidebarCollapsed }">
-    <Sidebar
-      :items="navigationItems"
-      :active-id="activeId"
-      :collapsed="sidebarCollapsed"
-      :mobile-open="mobileMenuOpen"
-      @navigate="navigate"
-      @toggle-collapsed="sidebarCollapsed = !sidebarCollapsed"
-      @close-mobile="mobileMenuOpen = false"
-    />
-
     <Topbar
       :title="activeItem.label"
       subtitle="Virtual Zigbee bridge"
@@ -63,6 +53,16 @@ function navigate(id) {
       @open-mobile-menu="mobileMenuOpen = true"
       @change-ui-mode="$emit('changeUiMode', $event)"
       @logout="$emit('logout')"
+    />
+
+    <Sidebar
+      :items="navigationItems"
+      :active-id="activeId"
+      :collapsed="sidebarCollapsed"
+      :mobile-open="mobileMenuOpen"
+      @navigate="navigate"
+      @toggle-collapsed="sidebarCollapsed = !sidebarCollapsed"
+      @close-mobile="mobileMenuOpen = false"
     />
 
     <v-main class="app-shell__body">

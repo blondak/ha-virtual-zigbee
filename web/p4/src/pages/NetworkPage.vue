@@ -210,7 +210,7 @@ function displayValue(value) {
 
     <v-row dense align="start">
       <v-col cols="12" md="6">
-      <v-card class="panel-card" variant="flat">
+      <v-card class="panel-card">
         <v-card-item>
           <v-card-title>Runtime</v-card-title>
         </v-card-item>
@@ -256,7 +256,7 @@ function displayValue(value) {
       </v-col>
 
       <v-col cols="12" md="6">
-      <v-card class="panel-card" variant="flat">
+      <v-card class="panel-card">
         <v-card-item>
           <v-card-title>Settings</v-card-title>
         </v-card-item>

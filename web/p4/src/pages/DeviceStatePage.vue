@@ -1,7 +1,9 @@
 <script setup>
 import { computed } from 'vue'
-import { Power, PowerOff, RefreshCw } from '@lucide/vue'
+import { Activity, CircleAlert, CircleCheck, Power, PowerOff, RefreshCw, Waypoints } from '@lucide/vue'
 import PageHeader from '../components/ui/PageHeader.vue'
+import StatusSummaryCard from '../components/ui/StatusSummaryCard.vue'
+import { useBridgeStatus } from '../composables/useBridgeStatus'
 import { toneColor } from '../utils/vuetifyTone'
 
 const props = defineProps({
@@ -18,6 +20,10 @@ const props = defineProps({
     default: null,
   },
   h2Status: {
+    type: Object,
+    default: null,
+  },
+  h2Link: {
     type: Object,
     default: null,
   },
@@ -51,35 +57,37 @@ const emit = defineEmits({
 const devices = computed(() => (Array.isArray(props.deviceStates?.devices) ? props.deviceStates.devices : []))
 const mappedCount = computed(() => props.deviceStates?.count ?? props.config?.config?.mappings?.length ?? 0)
 const haConfigured = computed(() => Boolean(props.deviceStates?.haConfigured ?? props.config?.config?.ha?.tokenConfigured))
-const controllableCount = computed(() => props.deviceStates?.controllableCount ?? devices.value.filter((device) => device.controllable).length)
 const availableCount = computed(() => devices.value.filter((device) => device.available).length)
-const h2Online = computed(() => Boolean(props.h2Status?.reachable))
-const zigbeeJoined = computed(() => Boolean(props.h2Status?.zigbee?.joined))
+const unavailableCount = computed(() => Math.max(devices.value.length - availableCount.value, 0))
+const listSubtitle = computed(() => {
+  if (devices.value.length === 0) {
+    return 'No runtime rows loaded'
+  }
+  return `${devices.value.length} runtime ${devices.value.length === 1 ? 'row' : 'rows'} from Home Assistant`
+})
 
+const { statusItems: bridgeStatusItems } = useBridgeStatus(props)
 const summaryItems = computed(() => [
+  ...bridgeStatusItems.value.filter((item) => ['ha', 'h2', 'zigbee'].includes(item.id)),
   {
-    label: 'Home Assistant',
-    value: haConfigured.value ? 'Configured' : 'Missing',
-    detail: props.health?.ha ?? 'state API',
-    tone: haConfigured.value ? 'success' : 'warning',
-  },
-  {
+    id: 'mapped',
     label: 'Mapped devices',
     value: String(mappedCount.value),
-    detail: `${availableCount.value} available`,
+    detail: `${devices.value.length} loaded`,
     tone: mappedCount.value > 0 ? 'success' : 'warning',
+    status: mappedCount.value > 0 ? 'Mapped' : 'Empty',
+    icon: Waypoints,
+    progress: mappedCount.value > 0 ? 100 : 34,
   },
   {
-    label: 'Controls',
-    value: String(controllableCount.value),
-    detail: 'switch and light',
-    tone: controllableCount.value > 0 ? 'success' : 'neutral',
-  },
-  {
-    label: 'H2 / Zigbee',
-    value: h2Online.value ? 'Online' : 'Offline',
-    detail: zigbeeJoined.value ? 'joined' : props.h2Status?.message ?? 'not joined',
-    tone: h2Online.value && zigbeeJoined.value ? 'success' : 'warning',
+    id: 'available',
+    label: 'Available',
+    value: `${availableCount.value}/${mappedCount.value || devices.value.length || 0}`,
+    detail: unavailableCount.value > 0 ? `${unavailableCount.value} unavailable` : 'all loaded devices',
+    tone: availableCount.value > 0 ? 'success' : mappedCount.value > 0 ? 'warning' : 'neutral',
+    status: availableCount.value > 0 ? 'Online' : 'Waiting',
+    icon: Activity,
+    progress: mappedCount.value > 0 ? Math.round((availableCount.value / mappedCount.value) * 100) : devices.value.length > 0 ? 100 : 38,
   },
 ])
 
@@ -106,6 +114,50 @@ function stateTone(device) {
   return device.on === true ? 'success' : 'neutral'
 }
 
+function stateIcon(device) {
+  return stateTone(device) === 'success' ? CircleCheck : CircleAlert
+}
+
+function deviceTypeLabel(device) {
+  return device?.domain ? `${device.domain} entity` : 'Home Assistant entity'
+}
+
+function availabilityLabel(device) {
+  if (!device?.ha?.ok) {
+    return device?.ha?.err ? `HA error: ${device.ha.err}` : 'HA state unknown'
+  }
+  return device.available ? 'Available for mirroring' : 'Unavailable in Home Assistant'
+}
+
+function zigbeeValueLabel(device) {
+  if (device?.on === true) {
+    return 'on'
+  }
+  if (device?.on === false) {
+    return 'off'
+  }
+  return '-'
+}
+
+function deviceDetailItems(device) {
+  return [
+    { label: 'HA state', value: device.state ?? '-' },
+    { label: 'Zigbee value', value: zigbeeValueLabel(device) },
+    { label: 'Capability', value: device.controllable ? 'control' : 'read only' },
+    { label: 'HA result', value: device.ha?.ok ? 'ok' : device.ha?.err ?? 'unknown' },
+  ]
+}
+
+function deviceProgress(device) {
+  if (!device?.ha?.ok || !device.available) {
+    return 36
+  }
+  if (device.on === true || device.on === false) {
+    return 100
+  }
+  return 72
+}
+
 function commandBusy(device) {
   return Boolean(props.commandPending?.[device.entityId])
 }
@@ -128,6 +180,10 @@ function sendState(device, state) {
     entityId: device.entityId,
     state,
   })
+}
+
+function toneCssColor(tone) {
+  return `rgb(var(--v-theme-${toneColor(tone)}))`
 }
 </script>
 
@@ -152,96 +208,114 @@ function sendState(device, state) {
     <v-alert v-if="commandError" title="Device command failed" :text="commandError" type="error" role="alert" />
     <v-alert v-if="commandMessage" :text="commandMessage" type="success" role="status" />
 
-    <v-row dense tag="section" class="device-summary-grid" aria-label="Device summary">
-      <v-col v-for="item in summaryItems" :key="item.label" cols="12" sm="6" lg="3">
-        <v-card tag="article" class="summary-tile" variant="flat">
-          <span>{{ item.label }}</span>
-          <strong>{{ item.value }}</strong>
-          <small>{{ item.detail }}</small>
-          <v-chip size="small" :color="toneColor(item.tone)">{{ item.tone }}</v-chip>
-        </v-card>
+    <v-row dense tag="section" aria-label="Device summary">
+      <v-col v-for="item in summaryItems" :key="item.id" cols="12" sm="6" lg="3">
+        <StatusSummaryCard :item="item" />
       </v-col>
     </v-row>
 
-    <v-card class="panel-card" variant="flat">
+    <v-card class="panel-card devices-panel">
       <v-card-item>
+        <template #prepend>
+          <v-avatar color="primary" variant="tonal" size="42">
+            <Activity :size="22" />
+          </v-avatar>
+        </template>
         <v-card-title>Mapped Device States</v-card-title>
+        <v-card-subtitle>{{ listSubtitle }}</v-card-subtitle>
+        <template #append>
+          <v-chip size="small" :color="loading ? 'secondary' : 'success'" variant="tonal">
+            {{ loading ? 'Refreshing' : 'Live state' }}
+          </v-chip>
+        </template>
       </v-card-item>
       <v-card-text>
-      <v-alert
-        v-if="!loading && devices.length === 0"
-        type="info"
-       
-        title="No mapped devices"
-        text="Add mappings before device state can be shown here."
-      />
+        <v-alert
+          v-if="!loading && devices.length === 0"
+          type="info"
+          title="No mapped devices"
+          text="Add mappings before device state can be shown here."
+        />
 
-      <div v-else class="device-state-list">
-        <article v-for="device in devices" :key="device.entityId" class="device-state-row">
-          <div class="device-state-row__main">
-            <div>
-              <span>Endpoint {{ device.endpointId }} / {{ device.domain }}</span>
-              <strong>{{ device.name || device.entityId }}</strong>
-              <p>{{ device.entityId }}</p>
-            </div>
-            <v-chip size="small" :color="toneColor(stateTone(device))">{{ stateLabel(device) }}</v-chip>
-          </div>
+        <div v-else class="device-state-list">
+          <article
+            v-for="device in devices"
+            :key="device.entityId"
+            class="device-state-row device-state-card"
+            :style="{
+              '--device-status-color': toneCssColor(stateTone(device)),
+              '--device-progress': `${deviceProgress(device)}%`,
+            }"
+          >
+            <div class="device-state-card__header">
+              <div class="device-state-card__identity">
+                <div class="device-state-card__eyebrow">
+                  <v-chip size="x-small" color="secondary" variant="tonal">Endpoint {{ device.endpointId }}</v-chip>
+                  <span>{{ deviceTypeLabel(device) }}</span>
+                </div>
+                <strong>{{ device.name || device.entityId }}</strong>
+                <p>{{ device.entityId }}</p>
+              </div>
 
-          <div class="device-state-row__details">
-            <div>
-              <span>HA state</span>
-              <strong>{{ device.state ?? '-' }}</strong>
+              <div class="device-state-card__state">
+                <component :is="stateIcon(device)" :size="22" aria-hidden="true" />
+                <v-chip size="small" :color="toneColor(stateTone(device))">{{ stateLabel(device) }}</v-chip>
+              </div>
             </div>
-            <div>
-              <span>Zigbee value</span>
-              <strong>{{ device.on === true ? 'on' : device.on === false ? 'off' : '-' }}</strong>
-            </div>
-            <div>
-              <span>Capability</span>
-              <strong>{{ device.controllable ? 'control' : 'read only' }}</strong>
-            </div>
-            <div>
-              <span>HA result</span>
-              <strong>{{ device.ha?.ok ? 'ok' : device.ha?.err ?? 'unknown' }}</strong>
-            </div>
-          </div>
 
-          <div class="device-state-row__actions">
-            <template v-if="device.controllable">
-              <v-btn
-                color="primary"
-                variant="flat"
-                size="small"
-                :disabled="!canSendCommand(device, 'on')"
-                :loading="commandBusy(device)"
-                @click="sendState(device, 'on')"
-              >
-                <template #prepend>
-                  <Power :size="16" />
+            <div class="device-state-card__bar" aria-hidden="true">
+              <span></span>
+            </div>
+
+            <div class="device-state-row__details">
+              <div v-for="item in deviceDetailItems(device)" :key="item.label">
+                <span>{{ item.label }}</span>
+                <strong>{{ item.value }}</strong>
+              </div>
+            </div>
+
+            <div class="device-state-card__footer">
+              <span class="device-state-card__availability">{{ availabilityLabel(device) }}</span>
+
+              <div class="device-state-row__actions">
+                <template v-if="device.controllable">
+                  <v-btn
+                    color="primary"
+                    variant="flat"
+                    size="small"
+                    :aria-label="`Turn on ${device.name || device.entityId}`"
+                    :disabled="!canSendCommand(device, 'on')"
+                    :loading="commandBusy(device)"
+                    @click="sendState(device, 'on')"
+                  >
+                    <template #prepend>
+                      <Power :size="16" />
+                    </template>
+                    On
+                  </v-btn>
+                  <v-btn
+                    variant="outlined"
+                    size="small"
+                    :aria-label="`Turn off ${device.name || device.entityId}`"
+                    :disabled="!canSendCommand(device, 'off')"
+                    :loading="commandBusy(device)"
+                    @click="sendState(device, 'off')"
+                  >
+                    <template #prepend>
+                      <PowerOff :size="16" />
+                    </template>
+                    Off
+                  </v-btn>
                 </template>
-                On
-              </v-btn>
-              <v-btn
-                variant="outlined"
-                size="small"
-                :disabled="!canSendCommand(device, 'off')"
-                :loading="commandBusy(device)"
-                @click="sendState(device, 'off')"
-              >
-                <template #prepend>
-                  <PowerOff :size="16" />
-                </template>
-                Off
-              </v-btn>
-            </template>
-            <v-chip v-else size="small" color="secondary">read only</v-chip>
-          </div>
+                <v-chip v-else size="small" color="secondary" variant="tonal">read only</v-chip>
+              </div>
+            </div>
 
-          <p v-if="device.ha?.message && !device.ha.ok" class="device-state-row__message">
-            {{ device.ha.message }}
-          </p>
-        </article>
-      </div>
+            <p v-if="device.ha?.message && !device.ha.ok" class="device-state-row__message">
+              {{ device.ha.message }}
+            </p>
+          </article>
+        </div>
       </v-card-text>
     </v-card>
   </div>
