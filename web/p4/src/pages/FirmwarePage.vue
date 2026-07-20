@@ -18,10 +18,6 @@ const props = defineProps({
     type: String,
     default: '',
   },
-  uploadMessage: {
-    type: String,
-    default: '',
-  },
   uploadProgress: {
     type: Number,
     default: 0,
@@ -43,10 +39,6 @@ const props = defineProps({
     default: null,
   },
   h2UploadError: {
-    type: String,
-    default: '',
-  },
-  h2UploadMessage: {
     type: String,
     default: '',
   },
@@ -397,7 +389,6 @@ function formatBytesPerSecond(value) {
             {{ uploading ? 'Uploading' : 'Upload to P4' }}
           </v-btn>
 
-          <v-alert v-if="uploadMessage" :text="uploadMessage" type="success" role="status" />
           <v-alert v-if="uploadError" title="P4 upload failed" :text="uploadError" type="error" role="alert" />
         </form>
         </v-card-text>
@@ -505,7 +496,6 @@ function formatBytesPerSecond(value) {
             {{ h2Uploading ? 'Uploading' : 'Flash H2' }}
           </v-btn>
 
-          <v-alert v-if="h2UploadMessage" :text="h2UploadMessage" type="success" role="status" />
           <v-alert v-if="h2UploadError" title="H2 flash failed" :text="h2UploadError" type="error" role="alert" />
         </form>
         </v-card-text>

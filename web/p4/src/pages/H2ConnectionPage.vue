@@ -1,8 +1,9 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { Radio, RefreshCcw, RefreshCw, RotateCcw, Save, Search, Unplug } from '@lucide/vue'
+import { Radio, RefreshCcw, RefreshCw, RotateCcw, Save, Search, Undo2, Unplug } from '@lucide/vue'
 import JsonBlock from '../components/ui/JsonBlock.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
+import { useUnsavedChanges } from '../composables/useUnsavedChanges'
 import { toneColor } from '../utils/vuetifyTone'
 
 const fallbackTransports = [
@@ -57,15 +58,7 @@ const props = defineProps({
     type: String,
     default: '',
   },
-  saveMessage: {
-    type: String,
-    default: '',
-  },
   restartError: {
-    type: String,
-    default: '',
-  },
-  restartMessage: {
     type: String,
     default: '',
   },
@@ -74,10 +67,6 @@ const props = defineProps({
     default: false,
   },
   h2RestartError: {
-    type: String,
-    default: '',
-  },
-  h2RestartMessage: {
     type: String,
     default: '',
   },
@@ -97,10 +86,6 @@ const props = defineProps({
     type: String,
     default: '',
   },
-  zigbeePairMessage: {
-    type: String,
-    default: '',
-  },
   h2ZigbeeScanning: {
     type: Boolean,
     default: false,
@@ -109,19 +94,11 @@ const props = defineProps({
     type: String,
     default: '',
   },
-  h2ZigbeeScanMessage: {
-    type: String,
-    default: '',
-  },
   zigbeeNetworkAction: {
     type: String,
     default: '',
   },
   zigbeeNetworkActionError: {
-    type: String,
-    default: '',
-  },
-  zigbeeNetworkActionMessage: {
     type: String,
     default: '',
   },
@@ -183,6 +160,12 @@ const activeLabel = computed(() => {
   )
 })
 const isDirty = computed(() => selectedTransport.value !== currentTransportId.value)
+const { discardChanges } = useUnsavedChanges({
+  id: 'h2-transport',
+  label: 'H2 transport',
+  isDirty,
+  onDiscard: resetTransport,
+})
 const restartPending = computed(() => Boolean(props.h2Link?.requiresRestart))
 const statusLabel = computed(() => {
   if (isDirty.value) {
@@ -490,11 +473,13 @@ const zigbeeActionDetail = computed(() => {
 
 watch(
   () => currentTransportId.value,
-  (transport) => {
-    selectedTransport.value = transport
-  },
+  resetTransport,
   { immediate: true },
 )
+
+function resetTransport(transport = currentTransportId.value) {
+  selectedTransport.value = transport
+}
 
 function saveTransport() {
   emit('save', selectedTransport.value)
@@ -670,13 +655,9 @@ function usbClassLabel(device) {
         </div>
 
         <v-alert v-if="h2Zigbee.restartRequired" text="Endpoint stack was updated. Restart H2 to rebuild Zigbee endpoints before pairing." type="warning" />
-        <v-alert v-if="h2RestartMessage" :text="h2RestartMessage" type="success" />
         <v-alert v-if="h2RestartError" title="H2 restart failed" :text="h2RestartError" type="error" role="alert" />
-        <v-alert v-if="zigbeePairMessage" :text="zigbeePairMessage" type="success" />
         <v-alert v-if="zigbeePairError" title="Zigbee pairing failed" :text="zigbeePairError" type="error" role="alert" />
-        <v-alert v-if="h2ZigbeeScanMessage" :text="h2ZigbeeScanMessage" type="success" />
         <v-alert v-if="h2ZigbeeScanError" title="Zigbee scan failed" :text="h2ZigbeeScanError" type="error" role="alert" />
-        <v-alert v-if="zigbeeNetworkActionMessage" :text="zigbeeNetworkActionMessage" type="success" />
         <v-alert v-if="zigbeeNetworkActionError" title="Zigbee network action failed" :text="zigbeeNetworkActionError" type="error" role="alert" />
         <div class="detail-grid">
           <div>
@@ -787,6 +768,7 @@ function usbClassLabel(device) {
               :key="transport.id"
               class="mode-option"
               :value="transport.id"
+              :aria-pressed="selectedTransport === transport.id ? 'true' : 'false'"
             >
               <strong>{{ transport.label }}</strong>
               <span>{{ transport.description || transport.id }}</span>
@@ -828,8 +810,6 @@ function usbClassLabel(device) {
             </v-chip>
           </div>
 
-          <v-alert v-if="saveMessage" :text="saveMessage" type="success" />
-          <v-alert v-if="restartMessage" :text="restartMessage" type="success" />
           <v-alert v-if="saveError" title="H2 connection save failed" :text="saveError" type="error" role="alert" />
           <v-alert v-if="restartError" title="P4 restart failed" :text="restartError" type="error" role="alert" />
 
@@ -839,6 +819,13 @@ function usbClassLabel(device) {
                 <Save :size="18" />
               </template>
               Save
+            </v-btn>
+
+            <v-btn variant="text" :disabled="!isDirty || saving" @click="discardChanges">
+              <template #prepend>
+                <Undo2 :size="18" />
+              </template>
+              Discard
             </v-btn>
 
             <v-btn variant="outlined" :disabled="restarting" :loading="restarting" @click="$emit('restart')">

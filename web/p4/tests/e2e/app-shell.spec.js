@@ -42,7 +42,8 @@ const apiPayloads = {
     },
   },
   '/api/h2/link-config': {
-    transport: 'usb',
+    transport: 'usb_serial_jtag',
+    activeTransport: 'usb_serial_jtag',
     requiresRestart: false,
   },
   '/api/h2/status': {
@@ -191,6 +192,76 @@ test('required setup is promoted above normal navigation', async ({ page }, test
   await expect(navigation.locator('.v-list-subheader').first()).toHaveText('Getting started')
   await expect(navigation.getByRole('option', { name: /Setup Required/ })).toBeVisible()
   await expect(navigation.getByText('Run setup again', { exact: true })).toHaveCount(0)
+})
+
+test('unsaved mappings guard navigation and browser reload', async ({ page }, testInfo) => {
+  await page.goto('/#mappings')
+  const nameField = page.getByLabel('Name')
+  await expect(nameField).toHaveValue('')
+  await nameField.fill('Changed light')
+
+  const beforeUnloadPrevented = await page.evaluate(() => {
+    const event = new Event('beforeunload', { cancelable: true })
+    return !window.dispatchEvent(event) && event.defaultPrevented
+  })
+  expect(beforeUnloadPrevented).toBe(true)
+
+  if (testInfo.project.name.includes('mobile')) {
+    await page.getByRole('button', { name: 'Open menu' }).click()
+  }
+  await page.locator('.navigation-menu').getByRole('option', { name: 'Devices' }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'Unsaved changes' })
+  await expect(dialog).toContainText('Unsaved changes')
+  await expect(dialog).toContainText('Mappings')
+  await dialog.getByRole('button', { name: 'Stay on page' }).click()
+  await expect(page).toHaveURL(/#mappings$/)
+  await expect(nameField).toHaveValue('Changed light')
+
+  if (testInfo.project.name.includes('mobile')) {
+    await page.getByRole('button', { name: 'Open menu' }).click()
+  }
+  await page.locator('.navigation-menu').getByRole('option', { name: 'Devices' }).click()
+  await page.getByRole('dialog', { name: 'Unsaved changes' }).getByRole('button', { name: 'Discard and continue' }).click()
+
+  await expect(page).toHaveURL(/#devices$/)
+  await expect(page.getByRole('heading', { name: 'Devices' })).toBeVisible()
+})
+
+test('editable forms provide a local discard action', async ({ page }, testInfo) => {
+  await page.goto('/#setup')
+  const deviceName = page.getByLabel('Device name')
+  await deviceName.fill('Temporary bridge')
+  await page.getByRole('button', { name: 'Discard' }).click()
+  await expect(deviceName).toHaveValue('Zigbee Mirror')
+
+  if (testInfo.project.name.includes('mobile')) {
+    await page.getByRole('button', { name: 'Open menu' }).click()
+  }
+  await page.locator('.navigation-menu').getByRole('option', { name: 'Network' }).click()
+  const hostname = page.getByLabel('Hostname')
+  await hostname.fill('temporary-host')
+  await page.getByRole('button', { name: 'Discard' }).click()
+  await expect(hostname).toHaveValue('')
+
+  if (testInfo.project.name.includes('mobile')) {
+    await page.getByRole('button', { name: 'Open menu' }).click()
+  }
+  await page.locator('.navigation-menu').getByRole('option', { name: 'H2 + Zigbee' }).click()
+  await page.getByRole('button', { name: /Wiring \/ UART \+ GPIO/ }).click()
+  await page.getByRole('button', { name: 'Discard' }).click()
+  await expect(page.getByRole('button', { name: /USB-C \/ USB Serial-JTAG/ })).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('successful operations use the shared snackbar', async ({ page }) => {
+  await page.goto('/#network')
+  await page.getByLabel('Hostname').fill('zigbee-mirror-test')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+
+  const snackbar = page.locator('.v-snackbar')
+  await expect(snackbar).toContainText('Network settings saved.')
+  await expect(snackbar.getByRole('button', { name: 'Close' })).toBeVisible()
+  await expect(page.locator('.v-alert').filter({ hasText: 'Network settings saved.' })).toHaveCount(0)
 })
 
 test('locale follows the browser and can be changed persistently', async ({ page }) => {

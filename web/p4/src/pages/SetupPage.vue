@@ -14,12 +14,14 @@ import {
   RefreshCw,
   Save,
   Shield,
+  Undo2,
   Upload,
   Waypoints,
 } from '@lucide/vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import StatusSummaryCard from '../components/ui/StatusSummaryCard.vue'
 import { useBridgeStatus } from '../composables/useBridgeStatus'
+import { useUnsavedChanges } from '../composables/useUnsavedChanges'
 import { toneColor } from '../utils/vuetifyTone'
 
 const props = defineProps({
@@ -47,10 +49,6 @@ const props = defineProps({
     type: String,
     default: '',
   },
-  saveMessage: {
-    type: String,
-    default: '',
-  },
   haConnectTesting: {
     type: Boolean,
     default: false,
@@ -71,19 +69,11 @@ const props = defineProps({
     type: String,
     default: '',
   },
-  backupMessage: {
-    type: String,
-    default: '',
-  },
   restoring: {
     type: Boolean,
     default: false,
   },
   restoreError: {
-    type: String,
-    default: '',
-  },
-  restoreMessage: {
     type: String,
     default: '',
   },
@@ -165,21 +155,58 @@ const storedValueItems = computed(() => [
   { label: 'Connection test', value: haTestLabel.value, icon: FlaskConical },
 ])
 
+const dirty = computed(() => JSON.stringify(currentConfigurationState()) !== JSON.stringify(storedConfigurationState()))
+const { discardChanges } = useUnsavedChanges({
+  id: 'setup',
+  label: 'Setup',
+  isDirty: dirty,
+  onDiscard: resetConfigurationState,
+})
+
 watch(
   () => props.config,
-  (config) => {
-    deviceName.value = config?.config?.deviceName || 'Zigbee Mirror'
-    haUrl.value = config?.config?.ha?.url || ''
-    haConnectAddress.value = config?.config?.ha?.connectAddress || ''
-    haToken.value = ''
-    haTlsMode.value = config?.config?.ha?.tlsMode || 'system'
-    haWebSocketTlsMode.value = config?.config?.ha?.webSocketTlsMode || 'inherit'
-    haCaCertPem.value = ''
-    haSkipCertCommonNameCheck.value = Boolean(config?.config?.ha?.skipCertCommonNameCheck)
-    advancedConnectionPanels.value = advancedConnectionConfigured.value ? 'advanced' : null
-  },
+  resetConfigurationState,
   { immediate: true },
 )
+
+function storedConfigurationState(config = props.config) {
+  return {
+    deviceName: config?.config?.deviceName || 'Zigbee Mirror',
+    haUrl: config?.config?.ha?.url || '',
+    haConnectAddress: config?.config?.ha?.connectAddress || '',
+    haToken: '',
+    haTlsMode: config?.config?.ha?.tlsMode || 'system',
+    haWebSocketTlsMode: config?.config?.ha?.webSocketTlsMode || 'inherit',
+    haCaCertPem: '',
+    haSkipCertCommonNameCheck: Boolean(config?.config?.ha?.skipCertCommonNameCheck),
+  }
+}
+
+function currentConfigurationState() {
+  return {
+    deviceName: deviceName.value,
+    haUrl: haUrl.value,
+    haConnectAddress: haConnectAddress.value,
+    haToken: haToken.value,
+    haTlsMode: haTlsMode.value,
+    haWebSocketTlsMode: haWebSocketTlsMode.value,
+    haCaCertPem: haCaCertPem.value,
+    haSkipCertCommonNameCheck: haSkipCertCommonNameCheck.value,
+  }
+}
+
+function resetConfigurationState(config = props.config) {
+  const state = storedConfigurationState(config)
+  deviceName.value = state.deviceName
+  haUrl.value = state.haUrl
+  haConnectAddress.value = state.haConnectAddress
+  haToken.value = state.haToken
+  haTlsMode.value = state.haTlsMode
+  haWebSocketTlsMode.value = state.haWebSocketTlsMode
+  haCaCertPem.value = state.haCaCertPem
+  haSkipCertCommonNameCheck.value = state.haSkipCertCommonNameCheck
+  advancedConnectionPanels.value = advancedConnectionConfigured.value ? 'advanced' : null
+}
 
 function normalizePem(value) {
   return value.trim().replace(/\r\n/g, '\n')
@@ -313,14 +340,21 @@ function restoreConfiguration() {
             </v-expansion-panel>
           </v-expansion-panels>
 
-          <v-btn color="primary" variant="flat" type="submit" :loading="saving" :disabled="saving" block>
-            <template #prepend>
-              <Save :size="17" />
-            </template>
-            Save Configuration
-          </v-btn>
+          <div class="button-row">
+            <v-btn color="primary" variant="flat" type="submit" :loading="saving" :disabled="saving || !dirty">
+              <template #prepend>
+                <Save :size="17" />
+              </template>
+              Save Configuration
+            </v-btn>
+            <v-btn variant="text" :disabled="saving || !dirty" @click="discardChanges">
+              <template #prepend>
+                <Undo2 :size="17" />
+              </template>
+              Discard
+            </v-btn>
+          </div>
 
-          <v-alert v-if="saveMessage" :text="saveMessage" type="success" role="status" />
           <v-alert v-if="saveError" title="Configuration save failed" :text="saveError" type="error" role="alert" />
         </form>
       </v-card-text>
@@ -441,8 +475,6 @@ function restoreConfiguration() {
         </v-btn>
       </form>
 
-      <v-alert v-if="backupMessage" :text="backupMessage" type="success" role="status" />
-      <v-alert v-if="restoreMessage" :text="restoreMessage" type="success" role="status" />
       <v-alert v-if="backupError" title="Backup failed" :text="backupError" type="error" role="alert" />
       <v-alert v-if="restoreError" title="Restore failed" :text="restoreError" type="error" role="alert" />
       </v-card-text>

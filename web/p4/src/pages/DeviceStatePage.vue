@@ -43,10 +43,6 @@ const props = defineProps({
     type: String,
     default: '',
   },
-  commandMessage: {
-    type: String,
-    default: '',
-  },
 })
 
 const emit = defineEmits({
@@ -206,8 +202,6 @@ function toneCssColor(tone) {
     </div>
     <v-alert v-if="error" title="Device state load failed" :text="error" type="error" role="alert" />
     <v-alert v-if="commandError" title="Device command failed" :text="commandError" type="error" role="alert" />
-    <v-alert v-if="commandMessage" :text="commandMessage" type="success" role="status" />
-
     <v-row dense tag="section" aria-label="Device summary">
       <v-col v-for="item in summaryItems" :key="item.id" cols="12" sm="6" lg="3">
         <StatusSummaryCard :item="item" />

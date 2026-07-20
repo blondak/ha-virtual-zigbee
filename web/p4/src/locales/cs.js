@@ -24,6 +24,7 @@ export default {
   },
   common: {
     loading: 'Načítání...',
+    close: 'Zavřít',
     requestFailed: 'Požadavek se nezdařil',
     closeMenu: 'Zavřít menu',
     openMenu: 'Otevřít menu',
@@ -31,6 +32,12 @@ export default {
     collapseSidebar: 'Sbalit postranní panel',
     admin: 'Správce',
     signOut: 'Odhlásit se',
+  },
+  unsaved: {
+    title: 'Neuložené změny',
+    message: 'Zahodit změny a pokračovat?',
+    stay: 'Zůstat na stránce',
+    discardAndContinue: 'Zahodit a pokračovat',
   },
   auth: {
     signIn: 'Přihlášení',

@@ -1,7 +1,8 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { RefreshCw, RotateCcw, Save } from '@lucide/vue'
+import { RefreshCw, RotateCcw, Save, Undo2 } from '@lucide/vue'
 import PageHeader from '../components/ui/PageHeader.vue'
+import { useUnsavedChanges } from '../composables/useUnsavedChanges'
 import { toneColor } from '../utils/vuetifyTone'
 
 const props = defineProps({
@@ -29,15 +30,7 @@ const props = defineProps({
     type: String,
     default: '',
   },
-  saveMessage: {
-    type: String,
-    default: '',
-  },
   restartError: {
-    type: String,
-    default: '',
-  },
-  restartMessage: {
     type: String,
     default: '',
   },
@@ -71,7 +64,7 @@ const modeOptions = [
   { id: 'static', label: 'Static IPv4', detail: 'Fixed address' },
 ]
 
-const storedConfig = computed(() => props.networkConfig?.config ?? {})
+const storedConfig = computed(() => props.networkConfig ?? {})
 const restartRequired = computed(() => Boolean(props.networkConfig?.restartRequired))
 const linkUp = computed(() => props.networkStatus?.ethernet?.linkUp)
 const linkLabel = computed(() => (linkUp.value === true ? 'link up' : linkUp.value === false ? 'link down' : 'unknown'))
@@ -81,21 +74,23 @@ const statusModeTone = computed(() => (restartRequired.value ? 'warning' : 'neut
 
 watch(
   () => props.networkConfig,
-  (value) => {
-    const config = value?.config ?? {}
-    const ipv4 = config.ipv4 ?? {}
-    const dns = config.dns ?? {}
-    mode.value = config.mode === 'static' ? 'static' : 'dhcp'
-    hostname.value = config.hostname ?? ''
-    ipv4Address.value = ipv4.address ?? ''
-    ipv4Netmask.value = ipv4.netmask ?? ''
-    ipv4Gateway.value = ipv4.gateway ?? ''
-    dnsMain.value = dns.main ?? ''
-    dnsBackup.value = dns.backup ?? ''
-    dnsFallback.value = dns.fallback ?? ''
-  },
+  resetNetworkState,
   { immediate: true },
 )
+
+function resetNetworkState(value = props.networkConfig) {
+  const config = value ?? {}
+  const ipv4 = config.ipv4 ?? {}
+  const dns = config.dns ?? {}
+  mode.value = config.mode === 'static' ? 'static' : 'dhcp'
+  hostname.value = config.hostname ?? ''
+  ipv4Address.value = ipv4.address ?? ''
+  ipv4Netmask.value = ipv4.netmask ?? ''
+  ipv4Gateway.value = ipv4.gateway ?? ''
+  dnsMain.value = dns.main ?? ''
+  dnsBackup.value = dns.backup ?? ''
+  dnsFallback.value = dns.fallback ?? ''
+}
 
 function normalize(value) {
   return value.trim()
@@ -182,6 +177,12 @@ const localValidation = computed(() => {
 })
 
 const dirty = computed(() => comparableConfig(payloadFromState()) !== comparableConfig(storedConfig.value))
+const { discardChanges } = useUnsavedChanges({
+  id: 'network',
+  label: 'Network',
+  isDirty: dirty,
+  onDiscard: resetNetworkState,
+})
 
 function saveNetworkConfig() {
   if (localValidation.value) {
@@ -278,6 +279,7 @@ function displayValue(value) {
               class="mode-option"
               :value="option.id"
               :disabled="saving"
+              :aria-pressed="mode === option.id ? 'true' : 'false'"
             >
               <strong>{{ option.label }}</strong>
               <span>{{ option.detail }}</span>
@@ -310,8 +312,6 @@ function displayValue(value) {
 
           <v-alert v-if="restartRequired" text="Restart P4 to apply saved network settings." type="warning" />
           <v-alert v-if="localValidation" :text="localValidation" type="warning" />
-          <v-alert v-if="saveMessage" :text="saveMessage" type="success" role="status" />
-          <v-alert v-if="restartMessage" :text="restartMessage" type="success" role="status" />
           <v-alert v-if="networkConfigError" title="Network configuration failed" :text="networkConfigError" type="error" role="alert" />
           <v-alert v-if="saveError" title="Network save failed" :text="saveError" type="error" role="alert" />
           <v-alert v-if="restartError" title="P4 restart failed" :text="restartError" type="error" role="alert" />
@@ -322,6 +322,12 @@ function displayValue(value) {
                 <Save :size="17" />
               </template>
               Save
+            </v-btn>
+            <v-btn variant="text" :disabled="saving || !dirty" @click="discardChanges">
+              <template #prepend>
+                <Undo2 :size="17" />
+              </template>
+              Discard
             </v-btn>
             <v-btn variant="outlined" :disabled="restarting || !restartRequired" :loading="restarting" @click="$emit('restart')">
               <template #prepend>

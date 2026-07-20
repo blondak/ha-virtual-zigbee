@@ -1,7 +1,8 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
-import { Plus, RefreshCw, Save, Trash2 } from '@lucide/vue'
+import { Plus, RefreshCw, Save, Trash2, Undo2 } from '@lucide/vue'
 import PageHeader from '../components/ui/PageHeader.vue'
+import { useUnsavedChanges } from '../composables/useUnsavedChanges'
 import { toneColor } from '../utils/vuetifyTone'
 
 const props = defineProps({
@@ -18,10 +19,6 @@ const props = defineProps({
     default: false,
   },
   saveError: {
-    type: String,
-    default: '',
-  },
-  saveMessage: {
     type: String,
     default: '',
   },
@@ -91,6 +88,12 @@ const domainItems = computed(() =>
 
 const advancedMode = computed(() => props.uiMode !== 'standard')
 const dirty = computed(() => JSON.stringify(normalizeRows(rows.value)) !== JSON.stringify(normalizeRows(mappings.value)))
+const { discardChanges } = useUnsavedChanges({
+  id: 'mappings',
+  label: 'Mappings',
+  isDirty: dirty,
+  onDiscard: resetRows,
+})
 const localValidation = computed(() => validateRows(rows.value))
 const loadedEntityCount = computed(() => {
   return domainOptions.reduce((total, domain) => total + entitiesForDomain(domain).length, 0)
@@ -134,9 +137,7 @@ const saveDisabledReason = computed(() => {
 
 watch(
   () => mappings.value,
-  (nextMappings) => {
-    rows.value = normalizeRows(nextMappings)
-  },
+  resetRows,
   { immediate: true, deep: true },
 )
 
@@ -152,6 +153,10 @@ function normalizeRows(source) {
     name: mapping.name ?? '',
     entityId: mapping.entityId ?? mapping.entity_id ?? '',
   }))
+}
+
+function resetRows(source = mappings.value) {
+  rows.value = normalizeRows(source)
 }
 
 function domainFromEntityId(entityId) {
@@ -463,6 +468,12 @@ function saveRows() {
           </template>
           Add Mapping
         </v-btn>
+        <v-btn variant="text" :disabled="saving || !dirty" @click="discardChanges">
+          <template #prepend>
+            <Undo2 :size="17" />
+          </template>
+          Discard
+        </v-btn>
         <v-btn
           color="primary"
           variant="flat"
@@ -540,7 +551,6 @@ function saveRows() {
       </div>
 
       <v-alert v-if="localValidation" :text="localValidation" type="warning" />
-      <v-alert v-if="saveMessage" :text="saveMessage" type="success" role="status" />
       <v-alert v-if="saveError" title="Mappings save failed" :text="saveError" type="error" role="alert" />
       <v-alert v-if="haEntitiesError" title="Home Assistant entities failed" :text="haEntitiesError" type="error" role="alert" />
       </v-card-text>

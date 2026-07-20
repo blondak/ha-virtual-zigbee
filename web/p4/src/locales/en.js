@@ -24,6 +24,7 @@ export default {
   },
   common: {
     loading: 'Loading...',
+    close: 'Close',
     requestFailed: 'Request failed',
     closeMenu: 'Close menu',
     openMenu: 'Open menu',
@@ -31,6 +32,12 @@ export default {
     collapseSidebar: 'Collapse sidebar',
     admin: 'Admin',
     signOut: 'Sign out',
+  },
+  unsaved: {
+    title: 'Unsaved changes',
+    message: 'Discard your changes and continue?',
+    stay: 'Stay on page',
+    discardAndContinue: 'Discard and continue',
   },
   auth: {
     signIn: 'Sign in',

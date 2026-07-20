@@ -1,8 +1,12 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import AppSnackbar from './components/AppSnackbar.vue'
+import UnsavedChangesDialog from './components/UnsavedChangesDialog.vue'
 import AppLayout from './layouts/AppLayout.vue'
 import { uiModeRank, usePreferences } from './composables/usePreferences'
+import { useSnackbar } from './composables/useSnackbar'
+import { useUnsavedChangesGuard } from './composables/useUnsavedChanges'
 import { createNavigationItems, findNavigationItem, flattenNavigationItems } from './navigation'
 import DeviceStatePage from './pages/DeviceStatePage.vue'
 import DiagnosticsPage from './pages/DiagnosticsPage.vue'
@@ -20,6 +24,8 @@ const {
   refreshIntervalMs,
 } = usePreferences()
 const { t } = useI18n({ useScope: 'global' })
+const { showSnackbar, closeSnackbar } = useSnackbar()
+const { hasUnsavedChanges, dirtyLabels, discardAllChanges } = useUnsavedChangesGuard()
 
 const haEntityDomains = ['switch', 'light', 'sensor', 'binary_sensor']
 
@@ -115,6 +121,7 @@ const authPasswordConfirm = ref('')
 const authError = ref('')
 const csrfToken = ref('')
 const activePage = ref('overview')
+const unsavedChangesDialogOpen = ref(false)
 const initialFirmwareVersion = ref('')
 const detectedFirmwareVersion = ref('')
 let zigbeePairingStatusTimer = 0
@@ -126,6 +133,7 @@ let h2StatusRequestInFlight = false
 let usbDevicesRequestInFlight = false
 let p4LogsRequestInFlight = false
 let deviceStatesRequestInFlight = false
+let protectedAction = null
 
 const navigationSetupRequired = computed(() => config.value?.setupRequired !== false)
 const visibleNavigationItems = computed(() => filterNavigationItems(
@@ -139,6 +147,29 @@ const authPasswordMinLength = computed(() => Number(authStatus.value?.passwordMi
 const firmwareUpdateAvailable = computed(
   () => Boolean(initialFirmwareVersion.value && detectedFirmwareVersion.value && initialFirmwareVersion.value !== detectedFirmwareVersion.value),
 )
+
+watch([
+  uploadMessage,
+  configSaveMessage,
+  configBackupMessage,
+  configRestoreMessage,
+  mappingsSaveMessage,
+  h2LinkMessage,
+  deviceCommandMessage,
+  zigbeePairMessage,
+  h2ZigbeeScanMessage,
+  zigbeeNetworkActionMessage,
+  h2UploadMessage,
+  p4RestartMessage,
+  h2RestartMessage,
+  networkConfigSaveMessage,
+], (messages, previousMessages = []) => {
+  messages.forEach((message, index) => {
+    if (message && message !== previousMessages[index]) {
+      showSnackbar(message)
+    }
+  })
+})
 
 function modeAllows(currentMode, requiredMode = 'standard') {
   return uiModeRank[currentMode] >= uiModeRank[requiredMode]
@@ -169,6 +200,7 @@ function clearAuthenticatedRuntime(message = '') {
   stopH2ZigbeeScanStatusPolling()
   stopAutomaticRefresh()
   stopP4LogsStream()
+  closeSnackbar()
   csrfToken.value = ''
   authStatus.value = {
     ...(authStatus.value ?? {}),
@@ -1512,6 +1544,40 @@ function setActivePage(id) {
   }
 }
 
+function runWithUnsavedChangesGuard(action) {
+  if (!hasUnsavedChanges.value) {
+    action()
+    return
+  }
+
+  protectedAction = action
+  unsavedChangesDialogOpen.value = true
+}
+
+function requestPageNavigation(id) {
+  if (id === activePage.value) {
+    return
+  }
+  runWithUnsavedChangesGuard(() => setActivePage(id))
+}
+
+function requestLogout() {
+  runWithUnsavedChangesGuard(logout)
+}
+
+function cancelProtectedAction() {
+  protectedAction = null
+  unsavedChangesDialogOpen.value = false
+}
+
+function discardChangesAndContinue() {
+  const action = protectedAction
+  discardAllChanges()
+  protectedAction = null
+  unsavedChangesDialogOpen.value = false
+  action?.()
+}
+
 function keepActivePageVisible() {
   if (!flattenNavigationItems(visibleNavigationItems.value).some((item) => item.id === activePage.value)) {
     setActivePage('overview')
@@ -1528,6 +1594,18 @@ function restorePageFromHash() {
 function reloadUi() {
   const hash = window.location.hash
   window.location.replace(`${window.location.pathname}?ui_reload=${Date.now()}${hash}`)
+}
+
+function requestUiReload() {
+  runWithUnsavedChangesGuard(reloadUi)
+}
+
+function onBeforeUnload(event) {
+  if (!hasUnsavedChanges.value) {
+    return
+  }
+  event.preventDefault()
+  event.returnValue = ''
 }
 
 function onVisibilityChange() {
@@ -1577,6 +1655,7 @@ onMounted(() => {
   restorePageFromHash()
   initializeApp()
   window.addEventListener('focus', onWindowFocus)
+  window.addEventListener('beforeunload', onBeforeUnload)
   document.addEventListener('visibilitychange', onVisibilityChange)
 })
 
@@ -1586,6 +1665,7 @@ onBeforeUnmount(() => {
   stopH2ZigbeeScanStatusPolling()
   stopP4LogsStream()
   window.removeEventListener('focus', onWindowFocus)
+  window.removeEventListener('beforeunload', onBeforeUnload)
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>
@@ -1640,14 +1720,14 @@ onBeforeUnmount(() => {
     :navigation-items="visibleNavigationItems"
     :active-id="currentPage.id"
     show-logout
-    @navigate="setActivePage"
-    @logout="logout"
+    @navigate="requestPageNavigation"
+    @logout="requestLogout"
   >
     <FirmwareUpdateNotice
       v-if="firmwareUpdateAvailable"
       :current-version="initialFirmwareVersion"
       :detected-version="detectedFirmwareVersion"
-      @reload="reloadUi"
+      @reload="requestUiReload"
     />
 
     <v-alert v-if="error" :title="t('common.requestFailed')" :text="error" type="error" role="alert" />
@@ -1660,7 +1740,7 @@ onBeforeUnmount(() => {
       :h2-status="h2Status"
       :ota="ota"
       :loading="loading"
-      @navigate="setActivePage"
+      @navigate="requestPageNavigation"
     />
 
     <SetupPage
@@ -1671,17 +1751,14 @@ onBeforeUnmount(() => {
       :h2-status="h2Status"
       :saving="configSaving"
       :save-error="configSaveError"
-      :save-message="configSaveMessage"
       :backup-loading="configBackupLoading"
       :backup-error="configBackupError"
-      :backup-message="configBackupMessage"
       :restoring="configRestoring"
       :restore-error="configRestoreError"
-      :restore-message="configRestoreMessage"
       :ha-connect-testing="haConnectTesting"
       :ha-connect-error="haConnectError"
       :ha-connect-result="haConnectResult"
-      @navigate="setActivePage"
+      @navigate="requestPageNavigation"
       @save="saveConfig"
       @backup="downloadConfigBackup"
       @restore="restoreConfigBackup"
@@ -1694,7 +1771,6 @@ onBeforeUnmount(() => {
       :ui-mode="uiMode"
       :saving="mappingsSaving"
       :save-error="mappingsSaveError"
-      :save-message="mappingsSaveMessage"
       :ha-entities="haEntities"
       :ha-entities-loading="haEntitiesLoading"
       :ha-entities-error="haEntitiesError"
@@ -1713,7 +1789,6 @@ onBeforeUnmount(() => {
       :error="deviceStatesError"
       :command-pending="deviceCommandPending"
       :command-error="deviceCommandError"
-      :command-message="deviceCommandMessage"
       @refresh="refreshDevices"
       @set-state="setDeviceState"
     />
@@ -1726,9 +1801,7 @@ onBeforeUnmount(() => {
       :saving="networkConfigSaving"
       :restarting="p4Restarting"
       :save-error="networkConfigSaveError"
-      :save-message="networkConfigSaveMessage"
       :restart-error="p4RestartError"
-      :restart-message="p4RestartMessage"
       :network-config-error="networkConfigError"
       :network-status-error="networkStatusError"
       @save="saveNetworkConfig"
@@ -1741,14 +1814,12 @@ onBeforeUnmount(() => {
       :ota="ota"
       :firmware-file="firmwareFile"
       :upload-error="uploadError"
-      :upload-message="uploadMessage"
       :upload-progress="uploadProgress"
       :uploading="uploading"
       :h2-link="h2Link"
       :h2-status="h2Status"
       :h2-firmware-file="h2FirmwareFile"
       :h2-upload-error="h2UploadError"
-      :h2-upload-message="h2UploadMessage"
       :h2-upload-progress="h2UploadProgress"
       :h2-upload-stats="h2UploadStats"
       :h2-uploading="h2Uploading"
@@ -1769,23 +1840,17 @@ onBeforeUnmount(() => {
       :saving="h2LinkSaving"
       :restarting="p4Restarting"
       :save-error="h2LinkError"
-      :save-message="h2LinkMessage"
       :restart-error="p4RestartError"
-      :restart-message="p4RestartMessage"
       :h2-restarting="h2Restarting"
       :h2-restart-error="h2RestartError"
-      :h2-restart-message="h2RestartMessage"
       :h2-status-error="h2StatusError"
       :h2-status-loading="h2StatusLoading"
       :zigbee-pairing="zigbeePairing"
       :zigbee-pair-error="zigbeePairError"
-      :zigbee-pair-message="zigbeePairMessage"
       :h2-zigbee-scanning="h2ZigbeeScanning"
       :h2-zigbee-scan-error="h2ZigbeeScanError"
-      :h2-zigbee-scan-message="h2ZigbeeScanMessage"
       :zigbee-network-action="zigbeeNetworkAction"
       :zigbee-network-action-error="zigbeeNetworkActionError"
-      :zigbee-network-action-message="zigbeeNetworkActionMessage"
       :usb-devices="usbDevices"
       :usb-devices-error="usbDevicesError"
       :usb-devices-loading="usbDevicesLoading"
@@ -1822,5 +1887,12 @@ onBeforeUnmount(() => {
       @refresh-logs="fetchP4Logs"
     />
   </AppLayout>
+  <AppSnackbar />
+  <UnsavedChangesDialog
+    :model-value="unsavedChangesDialogOpen"
+    :labels="dirtyLabels"
+    @cancel="cancelProtectedAction"
+    @discard="discardChangesAndContinue"
+  />
   </v-app>
 </template>
