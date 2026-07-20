@@ -12,8 +12,8 @@ defineProps({
 </script>
 
 <template>
-  <div class="state-block state-block--empty">
+  <v-alert class="state-block state-block--empty" type="info" variant="tonal" :icon="false">
     <strong>{{ title }}</strong>
     <p v-if="message">{{ message }}</p>
-  </div>
+  </v-alert>
 </template>

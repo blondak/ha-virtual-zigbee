@@ -20,7 +20,7 @@ defineProps({
 </script>
 
 <template>
-  <section class="base-card" :class="[`base-card--${tone}`, { 'base-card--compact': compact }]">
+  <v-card tag="section" class="base-card" :class="[`base-card--${tone}`, { 'base-card--compact': compact }]" elevation="0">
     <header v-if="title || subtitle || $slots.actions" class="base-card__header">
       <div class="base-card__heading">
         <h2 v-if="title">{{ title }}</h2>
@@ -31,5 +31,5 @@ defineProps({
       </div>
     </header>
     <slot />
-  </section>
+  </v-card>
 </template>

@@ -1,5 +1,7 @@
 <script setup>
-defineProps({
+import { computed } from 'vue'
+
+const props = defineProps({
   label: {
     type: String,
     required: true,
@@ -9,11 +11,24 @@ defineProps({
     default: 'neutral',
   },
 })
+
+const chipColor = computed(() => {
+  if (props.tone === 'success') {
+    return 'success'
+  }
+  if (props.tone === 'warning') {
+    return 'warning'
+  }
+  if (props.tone === 'danger' || props.tone === 'error') {
+    return 'error'
+  }
+  return undefined
+})
 </script>
 
 <template>
-  <span class="status-badge" :class="`status-badge--${tone}`">
+  <v-chip class="status-badge" :class="`status-badge--${tone}`" :color="chipColor" size="small">
     <span class="status-badge__dot" aria-hidden="true"></span>
     {{ label }}
-  </span>
+  </v-chip>
 </template>

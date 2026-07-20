@@ -1,6 +1,4 @@
 <script setup>
-import { LoaderCircle } from '@lucide/vue'
-
 defineProps({
   label: {
     type: String,
@@ -11,7 +9,7 @@ defineProps({
 
 <template>
   <div class="state-block state-block--loading" role="status" aria-live="polite">
-    <LoaderCircle :size="22" class="state-block__spinner" aria-hidden="true" />
+    <v-progress-circular class="state-block__spinner" color="primary" indeterminate size="22" width="3" aria-hidden="true" />
     <span>{{ label }}</span>
   </div>
 </template>

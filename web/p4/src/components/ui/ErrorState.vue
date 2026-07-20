@@ -14,11 +14,13 @@ defineProps({
 </script>
 
 <template>
-  <div class="state-block state-block--error" role="alert">
-    <AlertTriangle :size="22" aria-hidden="true" />
+  <v-alert class="state-block state-block--error" type="error" variant="tonal" :icon="false" role="alert">
+    <template #prepend>
+      <AlertTriangle :size="22" aria-hidden="true" />
+    </template>
     <div>
       <strong>{{ title }}</strong>
       <p>{{ message }}</p>
     </div>
-  </div>
+  </v-alert>
 </template>

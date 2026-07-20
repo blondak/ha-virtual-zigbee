@@ -40,7 +40,7 @@ function navigate(id) {
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'is-sidebar-collapsed': sidebarCollapsed }">
+  <v-layout class="app-shell" :class="{ 'is-sidebar-collapsed': sidebarCollapsed }">
     <Sidebar
       :items="navigationItems"
       :active-id="activeId"
@@ -51,24 +51,24 @@ function navigate(id) {
       @close-mobile="mobileMenuOpen = false"
     />
 
-    <div class="app-shell__body">
-      <Topbar
-        :title="activeItem.label"
-        subtitle="Virtual Zigbee bridge"
-        :sidebar-collapsed="sidebarCollapsed"
-        :loading="loading"
-        :ui-mode="uiMode"
-        :show-logout="showLogout"
-        @refresh="$emit('refresh')"
-        @toggle-sidebar="sidebarCollapsed = !sidebarCollapsed"
-        @open-mobile-menu="mobileMenuOpen = true"
-        @change-ui-mode="$emit('changeUiMode', $event)"
-        @logout="$emit('logout')"
-      />
+    <Topbar
+      :title="activeItem.label"
+      subtitle="Virtual Zigbee bridge"
+      :sidebar-collapsed="sidebarCollapsed"
+      :loading="loading"
+      :ui-mode="uiMode"
+      :show-logout="showLogout"
+      @refresh="$emit('refresh')"
+      @toggle-sidebar="sidebarCollapsed = !sidebarCollapsed"
+      @open-mobile-menu="mobileMenuOpen = true"
+      @change-ui-mode="$emit('changeUiMode', $event)"
+      @logout="$emit('logout')"
+    />
 
+    <v-main class="app-shell__body">
       <main id="main-content" class="app-main" tabindex="-1">
         <slot />
       </main>
-    </div>
-  </div>
+    </v-main>
+  </v-layout>
 </template>

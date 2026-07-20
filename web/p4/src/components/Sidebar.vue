@@ -1,6 +1,7 @@
 <script setup>
 import { Cpu, PanelLeftClose, PanelLeftOpen, X } from '@lucide/vue'
 import { computed } from 'vue'
+import { useDisplay } from 'vuetify'
 import BaseButton from './ui/BaseButton.vue'
 import NavigationMenu from './NavigationMenu.vue'
 
@@ -23,20 +24,37 @@ const props = defineProps({
   },
 })
 
-defineEmits(['navigate', 'toggleCollapsed', 'closeMobile'])
+const emit = defineEmits(['navigate', 'toggleCollapsed', 'closeMobile'])
 
+const { smAndDown } = useDisplay()
 const collapseLabel = computed(() => (props.collapsed ? 'Expand sidebar' : 'Collapse sidebar'))
+const drawerOpen = computed(() => (smAndDown.value ? props.mobileOpen : true))
+const rail = computed(() => !smAndDown.value && props.collapsed)
+
+function onDrawerUpdate(value) {
+  if (!value && smAndDown.value) {
+    emit('closeMobile')
+  }
+}
 </script>
 
 <template>
-  <div v-if="mobileOpen" class="sidebar-overlay" aria-hidden="true" @click="$emit('closeMobile')"></div>
-
-  <aside class="sidebar" :class="{ 'is-collapsed': collapsed, 'is-mobile-open': mobileOpen }">
+  <v-navigation-drawer
+    class="sidebar"
+    :class="{ 'is-collapsed': rail }"
+    :model-value="drawerOpen"
+    :rail="rail"
+    :temporary="smAndDown"
+    :width="268"
+    :rail-width="82"
+    tag="aside"
+    @update:model-value="onDrawerUpdate"
+  >
     <div class="sidebar__brand">
       <span class="sidebar__brand-mark" aria-hidden="true">
         <Cpu :size="22" />
       </span>
-      <div v-if="!collapsed" class="sidebar__brand-text">
+      <div v-if="!rail" class="sidebar__brand-text">
         <strong>Zigbee Mirror</strong>
         <span>ESP32-P4</span>
       </div>
@@ -47,10 +65,10 @@ const collapseLabel = computed(() => (props.collapsed ? 'Expand sidebar' : 'Coll
       </BaseButton>
     </div>
 
-    <NavigationMenu :items="items" :active-id="activeId" :collapsed="collapsed" @navigate="$emit('navigate', $event)" />
+    <NavigationMenu :items="items" :active-id="activeId" :collapsed="rail" @navigate="$emit('navigate', $event)" />
 
     <div class="sidebar__footer">
-      <div v-if="!collapsed" class="sidebar__status">
+      <div v-if="!rail" class="sidebar__status">
         <span class="sidebar__status-dot" aria-hidden="true"></span>
         <span>Local bridge</span>
       </div>
@@ -68,5 +86,5 @@ const collapseLabel = computed(() => (props.collapsed ? 'Expand sidebar' : 'Coll
         </template>
       </BaseButton>
     </div>
-  </aside>
+  </v-navigation-drawer>
 </template>

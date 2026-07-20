@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppLayout from './layouts/AppLayout.vue'
+import { useTheme } from './composables/useTheme'
 import { findNavigationItem, flattenNavigationItems, navigationItems } from './navigation'
 import DeviceStatePage from './pages/DeviceStatePage.vue'
 import DiagnosticsPage from './pages/DiagnosticsPage.vue'
@@ -13,6 +14,8 @@ import OverviewPage from './pages/OverviewPage.vue'
 import SetupPage from './pages/SetupPage.vue'
 import BaseButton from './components/ui/BaseButton.vue'
 import ErrorState from './components/ui/ErrorState.vue'
+
+const { theme } = useTheme()
 
 const versionCheckIntervalMs = 15000
 const deviceStatesRefreshIntervalMs = 5000
@@ -1541,6 +1544,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <v-app :theme="theme" class="zigbee-mirror-app">
   <section v-if="!authReady" class="auth-shell">
     <div class="auth-panel">
       <div class="auth-panel__brand">
@@ -1775,4 +1779,5 @@ onBeforeUnmount(() => {
       @set-logs-reload-interval="setP4LogsReloadInterval"
     />
   </AppLayout>
+  </v-app>
 </template>

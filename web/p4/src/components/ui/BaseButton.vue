@@ -1,9 +1,11 @@
 <script setup>
+import { computed, useAttrs } from 'vue'
+
 defineOptions({
   inheritAttrs: false,
 })
 
-defineProps({
+const props = defineProps({
   variant: {
     type: String,
     default: 'secondary',
@@ -29,10 +31,40 @@ defineProps({
     default: '',
   },
 })
+
+const attrs = useAttrs()
+
+const vuetifyVariant = computed(() => {
+  if (props.variant === 'primary') {
+    return 'flat'
+  }
+  if (props.variant === 'ghost') {
+    return 'text'
+  }
+  return 'outlined'
+})
+
+const vuetifyColor = computed(() => {
+  if (props.variant === 'primary') {
+    return 'primary'
+  }
+  return undefined
+})
+
+const vuetifySize = computed(() => (props.size === 'sm' ? 'small' : 'default'))
+const iconOnly = computed(() => props.size === 'icon')
+const resolvedAriaLabel = computed(() => props.ariaLabel || attrs['aria-label'] || undefined)
+
+function attrIsTruthy(value) {
+  return value === '' || value === true || value === 'true'
+}
+
+const disabled = computed(() => props.loading || attrIsTruthy(attrs.disabled))
 </script>
 
 <template>
-  <button
+  <v-btn
+    v-bind="$attrs"
     class="base-button"
     :class="[
       `base-button--${variant}`,
@@ -40,9 +72,15 @@ defineProps({
       { 'base-button--block': block, 'is-loading': loading },
     ]"
     :type="type"
-    :aria-label="ariaLabel || undefined"
+    :variant="vuetifyVariant"
+    :color="vuetifyColor"
+    :size="vuetifySize"
+    :icon="iconOnly"
+    :block="block"
+    :loading="loading"
+    :disabled="disabled"
+    :aria-label="resolvedAriaLabel"
     :aria-busy="loading ? 'true' : undefined"
-    v-bind="$attrs"
   >
     <span v-if="$slots.icon" class="base-button__icon" aria-hidden="true">
       <slot name="icon" />
@@ -50,5 +88,5 @@ defineProps({
     <span v-if="$slots.default" class="base-button__label">
       <slot />
     </span>
-  </button>
+  </v-btn>
 </template>
