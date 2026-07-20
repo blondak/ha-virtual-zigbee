@@ -1,12 +1,9 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { Radio, RefreshCcw, RefreshCw, RotateCcw, Save, Search, Unplug } from '@lucide/vue'
-import BaseButton from '../components/ui/BaseButton.vue'
-import BaseCard from '../components/ui/BaseCard.vue'
-import ErrorState from '../components/ui/ErrorState.vue'
 import JsonBlock from '../components/ui/JsonBlock.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
-import StatusBadge from '../components/ui/StatusBadge.vue'
+import { toneColor } from '../utils/vuetifyTone'
 
 const fallbackTransports = [
   {
@@ -499,10 +496,6 @@ watch(
   { immediate: true },
 )
 
-function selectTransport(transport) {
-  selectedTransport.value = transport.id
-}
-
 function saveTransport() {
   emit('save', selectedTransport.value)
 }
@@ -523,6 +516,14 @@ function runZigbeeAction(action) {
   } else if (action.id === 'rejoin') {
     emit('reconnectZigbeeNetwork')
   }
+}
+
+function actionButtonVariant(action) {
+  return action?.variant === 'primary' ? 'flat' : 'outlined'
+}
+
+function actionButtonColor(action) {
+  return action?.variant === 'primary' ? 'primary' : undefined
 }
 
 function formatDuration(value) {
@@ -585,11 +586,18 @@ function usbClassLabel(device) {
   <div class="page-stack">
     <PageHeader title="H2 + Zigbee" subtitle="H2 transport, Zigbee pairing and radio state" />
 
-    <div class="connections-grid">
-      <BaseCard title="Home Assistant">
+    <v-row dense align="start">
+      <v-col cols="12" md="6">
+      <v-card class="panel-card" variant="flat">
+        <v-card-item>
+          <v-card-title>Home Assistant</v-card-title>
+        </v-card-item>
+        <v-card-text>
         <div class="mode-status-row">
-          <StatusBadge :label="haStatusLabel" :tone="haStatusTone" />
-          <StatusBadge :label="haConfigured ? 'token configured' : 'token missing'" :tone="haConfigured ? 'success' : 'warning'" />
+          <v-chip size="small" :color="toneColor(haStatusTone)">{{ haStatusLabel }}</v-chip>
+          <v-chip size="small" :color="toneColor(haConfigured ? 'success' : 'warning')">
+            {{ haConfigured ? 'token configured' : 'token missing' }}
+          </v-chip>
         </div>
         <div class="detail-grid">
           <div>
@@ -605,13 +613,20 @@ function usbClassLabel(device) {
             <strong>{{ config?.config?.mappings?.length ?? 0 }}</strong>
           </div>
         </div>
-      </BaseCard>
+        </v-card-text>
+      </v-card>
+      </v-col>
 
-      <BaseCard title="Zigbee">
+      <v-col cols="12" md="6">
+      <v-card class="panel-card" variant="flat">
+        <v-card-item>
+          <v-card-title>Zigbee</v-card-title>
+        </v-card-item>
+        <v-card-text>
         <div class="mode-status-row">
-          <StatusBadge :label="zigbeeRuntimeLabel" :tone="zigbeeRuntimeTone" />
-          <StatusBadge :label="zigbeeRoutingLabel" :tone="zigbeeRoutingTone" />
-          <StatusBadge :label="zigbeeStatus" :tone="zigbeeStatusTone" />
+          <v-chip size="small" :color="toneColor(zigbeeRuntimeTone)">{{ zigbeeRuntimeLabel }}</v-chip>
+          <v-chip size="small" :color="toneColor(zigbeeRoutingTone)">{{ zigbeeRoutingLabel }}</v-chip>
+          <v-chip size="small" :color="toneColor(zigbeeStatusTone)">{{ zigbeeStatus }}</v-chip>
         </div>
 
         <div class="action-panel">
@@ -620,49 +635,49 @@ function usbClassLabel(device) {
             <strong>{{ zigbeeActionTitle }}</strong>
             <p>{{ zigbeeActionDetail }}</p>
           </div>
-          <BaseButton
+          <v-btn
             v-if="primaryZigbeeAction"
-            :variant="primaryZigbeeAction.variant"
+            :variant="actionButtonVariant(primaryZigbeeAction)"
+            :color="actionButtonColor(primaryZigbeeAction)"
             :disabled="primaryZigbeeAction.disabled"
             :loading="primaryZigbeeAction.loading"
             @click="runZigbeeAction(primaryZigbeeAction)"
           >
-            <template #icon>
+            <template #prepend>
               <component :is="primaryZigbeeAction.icon" :size="17" />
             </template>
             {{ primaryZigbeeAction.label }}
-          </BaseButton>
+          </v-btn>
         </div>
 
         <div class="button-row secondary-action-row" aria-label="Secondary Zigbee actions">
-          <BaseButton
+          <v-btn
             v-for="action in secondaryZigbeeActions"
             :key="action.id"
-            :variant="action.variant"
-            size="sm"
+            :variant="actionButtonVariant(action)"
+            :color="actionButtonColor(action)"
+            size="small"
             :disabled="action.disabled"
             :loading="action.loading"
             :title="action.detail"
             @click="runZigbeeAction(action)"
           >
-            <template #icon>
+            <template #prepend>
               <component :is="action.icon" :size="16" />
             </template>
             {{ action.label }}
-          </BaseButton>
+          </v-btn>
         </div>
 
-        <p v-if="h2Zigbee.restartRequired" class="notice notice--warning">
-          Endpoint stack was updated. Restart H2 to rebuild Zigbee endpoints before pairing.
-        </p>
-        <p v-if="h2RestartMessage" class="notice notice--success">{{ h2RestartMessage }}</p>
-        <ErrorState v-if="h2RestartError" title="H2 restart failed" :message="h2RestartError" />
-        <p v-if="zigbeePairMessage" class="notice notice--success">{{ zigbeePairMessage }}</p>
-        <ErrorState v-if="zigbeePairError" title="Zigbee pairing failed" :message="zigbeePairError" />
-        <p v-if="h2ZigbeeScanMessage" class="notice notice--success">{{ h2ZigbeeScanMessage }}</p>
-        <ErrorState v-if="h2ZigbeeScanError" title="Zigbee scan failed" :message="h2ZigbeeScanError" />
-        <p v-if="zigbeeNetworkActionMessage" class="notice notice--success">{{ zigbeeNetworkActionMessage }}</p>
-        <ErrorState v-if="zigbeeNetworkActionError" title="Zigbee network action failed" :message="zigbeeNetworkActionError" />
+        <v-alert v-if="h2Zigbee.restartRequired" text="Endpoint stack was updated. Restart H2 to rebuild Zigbee endpoints before pairing." type="warning" />
+        <v-alert v-if="h2RestartMessage" :text="h2RestartMessage" type="success" />
+        <v-alert v-if="h2RestartError" title="H2 restart failed" :text="h2RestartError" type="error" role="alert" />
+        <v-alert v-if="zigbeePairMessage" :text="zigbeePairMessage" type="success" />
+        <v-alert v-if="zigbeePairError" title="Zigbee pairing failed" :text="zigbeePairError" type="error" role="alert" />
+        <v-alert v-if="h2ZigbeeScanMessage" :text="h2ZigbeeScanMessage" type="success" />
+        <v-alert v-if="h2ZigbeeScanError" title="Zigbee scan failed" :text="h2ZigbeeScanError" type="error" role="alert" />
+        <v-alert v-if="zigbeeNetworkActionMessage" :text="zigbeeNetworkActionMessage" type="success" />
+        <v-alert v-if="zigbeeNetworkActionError" title="Zigbee network action failed" :text="zigbeeNetworkActionError" type="error" role="alert" />
         <div class="detail-grid">
           <div>
             <span>Role</span>
@@ -736,7 +751,7 @@ function usbClassLabel(device) {
                 <strong>{{ network.panIdHex || formatHex16(network.panId) }}</strong>
                 <span>{{ network.extendedPanId || '-' }}</span>
               </div>
-              <StatusBadge :label="`ch ${network.channel ?? '-'}`" tone="neutral" />
+              <v-chip size="small" color="secondary">{{ `ch ${network.channel ?? '-'}` }}</v-chip>
             </div>
             <dl class="zigbee-scan-meta">
               <div>
@@ -754,25 +769,29 @@ function usbClassLabel(device) {
             </dl>
           </article>
         </div>
-      </BaseCard>
+        </v-card-text>
+      </v-card>
+      </v-col>
 
-      <BaseCard title="H2 Transport" subtitle="P4 to H2 runtime link">
+      <v-col cols="12" md="6">
+      <v-card class="panel-card" variant="flat">
+        <v-card-item>
+          <v-card-title>H2 Transport</v-card-title>
+          <v-card-subtitle>P4 to H2 runtime link</v-card-subtitle>
+        </v-card-item>
+        <v-card-text>
         <form class="h2-link-form" @submit.prevent="saveTransport">
-          <div class="mode-options" role="radiogroup" aria-label="H2 connection transport">
-            <button
+          <v-btn-toggle v-model="selectedTransport" class="mode-options" mandatory divided aria-label="H2 connection transport">
+            <v-btn
               v-for="transport in supportedTransports"
               :key="transport.id"
               class="mode-option"
-              :class="{ 'is-selected': selectedTransport === transport.id }"
-              type="button"
-              role="radio"
-              :aria-checked="selectedTransport === transport.id"
-              @click="selectTransport(transport)"
+              :value="transport.id"
             >
               <strong>{{ transport.label }}</strong>
               <span>{{ transport.description || transport.id }}</span>
-            </button>
-          </div>
+            </v-btn>
+          </v-btn-toggle>
 
           <div class="h2-detail-grid">
             <div>
@@ -802,60 +821,63 @@ function usbClassLabel(device) {
           </div>
 
           <div class="mode-status-row">
-            <StatusBadge :label="statusLabel" :tone="statusTone" />
-            <StatusBadge :label="h2Link?.usbHostInstalled ? 'USB host installed' : 'USB host off'" tone="neutral" />
-            <StatusBadge :label="flashSupported ? 'flasher ready' : 'flasher pending'" :tone="flashSupported ? 'success' : 'warning'" />
+            <v-chip size="small" :color="toneColor(statusTone)">{{ statusLabel }}</v-chip>
+            <v-chip size="small" color="secondary">{{ h2Link?.usbHostInstalled ? 'USB host installed' : 'USB host off' }}</v-chip>
+            <v-chip size="small" :color="toneColor(flashSupported ? 'success' : 'warning')">
+              {{ flashSupported ? 'flasher ready' : 'flasher pending' }}
+            </v-chip>
           </div>
 
-          <p v-if="saveMessage" class="notice notice--success">{{ saveMessage }}</p>
-          <p v-if="restartMessage" class="notice notice--success">{{ restartMessage }}</p>
-          <ErrorState v-if="saveError" title="H2 connection save failed" :message="saveError" />
-          <ErrorState v-if="restartError" title="P4 restart failed" :message="restartError" />
+          <v-alert v-if="saveMessage" :text="saveMessage" type="success" />
+          <v-alert v-if="restartMessage" :text="restartMessage" type="success" />
+          <v-alert v-if="saveError" title="H2 connection save failed" :text="saveError" type="error" role="alert" />
+          <v-alert v-if="restartError" title="P4 restart failed" :text="restartError" type="error" role="alert" />
 
           <div class="button-row">
-            <BaseButton type="submit" variant="primary" :disabled="!isDirty || saving" :loading="saving">
-              <template #icon>
+            <v-btn type="submit" color="primary" variant="flat" :disabled="!isDirty || saving" :loading="saving">
+              <template #prepend>
                 <Save :size="18" />
               </template>
               Save
-            </BaseButton>
+            </v-btn>
 
-            <BaseButton variant="secondary" :disabled="restarting" :loading="restarting" @click="$emit('restart')">
-              <template #icon>
+            <v-btn variant="outlined" :disabled="restarting" :loading="restarting" @click="$emit('restart')">
+              <template #prepend>
                 <RotateCcw :size="18" />
               </template>
               Restart P4
-            </BaseButton>
+            </v-btn>
           </div>
         </form>
-      </BaseCard>
+        </v-card-text>
+      </v-card>
+      </v-col>
 
-      <BaseCard title="H2 Runtime Status" subtitle="Live response from the H2 UART agent">
-        <template #actions>
-          <BaseButton
-            variant="secondary"
-            size="sm"
-            :disabled="h2StatusLoading"
-            :loading="h2StatusLoading"
-            aria-label="Refresh H2 status"
-            @click="$emit('refreshH2Status')"
-          >
-            <template #icon>
+      <v-col cols="12" md="6">
+      <v-card class="panel-card" variant="flat">
+        <v-card-item>
+          <v-card-title>H2 Runtime Status</v-card-title>
+          <v-card-subtitle>Live response from the H2 UART agent</v-card-subtitle>
+          <template #append>
+          <v-btn variant="outlined" size="small" :disabled="h2StatusLoading" :loading="h2StatusLoading" aria-label="Refresh H2 status" @click="$emit('refreshH2Status')">
+            <template #prepend>
               <RefreshCw :size="16" :class="{ 'is-spinning': h2StatusLoading }" />
             </template>
             Refresh
-          </BaseButton>
-        </template>
+          </v-btn>
+          </template>
+        </v-card-item>
+        <v-card-text>
 
         <div class="mode-status-row">
-          <StatusBadge :label="h2StatusLabel" :tone="h2StatusTone" />
-          <StatusBadge :label="h2OtaLabel" :tone="h2Ota.active ? 'warning' : 'neutral'" />
+          <v-chip size="small" :color="toneColor(h2StatusTone)">{{ h2StatusLabel }}</v-chip>
+          <v-chip size="small" :color="toneColor(h2Ota.active ? 'warning' : 'neutral')">{{ h2OtaLabel }}</v-chip>
         </div>
 
-        <ErrorState v-if="h2StatusError" title="H2 status failed" :message="h2StatusError" />
+        <v-alert v-if="h2StatusError" title="H2 status failed" :text="h2StatusError" type="error" role="alert" />
 
         <div v-else-if="h2StatusLoading && !h2Status" class="state-block state-block--loading">
-          <RefreshCw :size="20" class="is-spinning" aria-hidden="true" />
+          <v-progress-circular color="primary" indeterminate size="22" width="3" aria-hidden="true" />
           <div>
             <strong>Loading H2 status</strong>
             <p>Waiting for the H2 runtime response.</p>
@@ -903,35 +925,36 @@ function usbClassLabel(device) {
             <strong>{{ uartBaudLabel }}</strong>
           </div>
         </div>
-      </BaseCard>
+        </v-card-text>
+      </v-card>
+      </v-col>
 
-      <BaseCard v-if="debugMode" title="P4 USB Devices" subtitle="Devices enumerated by the P4 USB host">
-        <template #actions>
-          <BaseButton
-            variant="secondary"
-            size="sm"
-            :disabled="usbDevicesLoading"
-            :loading="usbDevicesLoading"
-            aria-label="Refresh USB devices"
-            @click="$emit('refreshUsbDevices')"
-          >
-            <template #icon>
+      <v-col v-if="debugMode" cols="12" md="6">
+      <v-card class="panel-card" variant="flat">
+        <v-card-item>
+          <v-card-title>P4 USB Devices</v-card-title>
+          <v-card-subtitle>Devices enumerated by the P4 USB host</v-card-subtitle>
+          <template #append>
+          <v-btn variant="outlined" size="small" :disabled="usbDevicesLoading" :loading="usbDevicesLoading" aria-label="Refresh USB devices" @click="$emit('refreshUsbDevices')">
+            <template #prepend>
               <RefreshCw :size="16" :class="{ 'is-spinning': usbDevicesLoading }" />
             </template>
             Refresh
-          </BaseButton>
-        </template>
+          </v-btn>
+          </template>
+        </v-card-item>
+        <v-card-text>
 
         <div class="mode-status-row">
-          <StatusBadge :label="usbHostLabel" :tone="usbHostTone" />
-          <StatusBadge :label="usbDeviceCountLabel" tone="neutral" />
-          <StatusBadge :label="usbClientCountLabel" tone="neutral" />
+          <v-chip size="small" :color="toneColor(usbHostTone)">{{ usbHostLabel }}</v-chip>
+          <v-chip size="small" color="secondary">{{ usbDeviceCountLabel }}</v-chip>
+          <v-chip size="small" color="secondary">{{ usbClientCountLabel }}</v-chip>
         </div>
 
-        <ErrorState v-if="usbDevicesError" title="USB device scan failed" :message="usbDevicesError" />
+        <v-alert v-if="usbDevicesError" title="USB device scan failed" :text="usbDevicesError" type="error" role="alert" />
 
         <div v-else-if="usbDevicesLoading && !usbDevices" class="state-block state-block--loading">
-          <RefreshCw :size="20" class="is-spinning" aria-hidden="true" />
+          <v-progress-circular color="primary" indeterminate size="22" width="3" aria-hidden="true" />
           <div>
             <strong>Loading USB devices</strong>
             <p>Waiting for the P4 USB host state.</p>
@@ -959,7 +982,7 @@ function usbClassLabel(device) {
                 <strong>{{ usbDeviceTitle(device) }}</strong>
                 <span>{{ usbVidPid(device) }}</span>
               </div>
-              <StatusBadge :label="device.speed || 'unknown'" tone="neutral" />
+              <v-chip size="small" color="secondary">{{ device.speed || 'unknown' }}</v-chip>
             </div>
 
             <dl class="usb-device-meta">
@@ -984,15 +1007,31 @@ function usbClassLabel(device) {
             <p v-if="device.openError" class="usb-device-error">{{ device.openError }}</p>
           </article>
         </div>
-      </BaseCard>
+        </v-card-text>
+      </v-card>
+      </v-col>
 
-      <BaseCard v-if="debugMode" title="Raw H2 Link State">
-        <JsonBlock :value="h2Link" empty-text="No H2 link data" />
-      </BaseCard>
+      <v-col v-if="debugMode" cols="12" md="6">
+      <v-card class="panel-card" variant="flat">
+        <v-card-item>
+          <v-card-title>Raw H2 Link State</v-card-title>
+        </v-card-item>
+        <v-card-text>
+          <JsonBlock :value="h2Link" empty-text="No H2 link data" />
+        </v-card-text>
+      </v-card>
+      </v-col>
 
-      <BaseCard v-if="debugMode" title="Raw H2 Runtime State">
-        <JsonBlock :value="h2Status" empty-text="No H2 runtime data" />
-      </BaseCard>
-    </div>
+      <v-col v-if="debugMode" cols="12" md="6">
+      <v-card class="panel-card" variant="flat">
+        <v-card-item>
+          <v-card-title>Raw H2 Runtime State</v-card-title>
+        </v-card-item>
+        <v-card-text>
+          <JsonBlock :value="h2Status" empty-text="No H2 runtime data" />
+        </v-card-text>
+      </v-card>
+      </v-col>
+    </v-row>
   </div>
 </template>

@@ -1,11 +1,8 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { ArrowRight, Download, RefreshCw, Save, Upload } from '@lucide/vue'
-import BaseButton from '../components/ui/BaseButton.vue'
-import BaseCard from '../components/ui/BaseCard.vue'
-import ErrorState from '../components/ui/ErrorState.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
-import StatusBadge from '../components/ui/StatusBadge.vue'
+import { toneColor } from '../utils/vuetifyTone'
 
 const props = defineProps({
   health: {
@@ -274,10 +271,6 @@ function saveConfiguration() {
   })
 }
 
-function onRestoreFileChange(event) {
-  restoreFile.value = event.target.files?.[0] ?? null
-}
-
 function restoreConfiguration() {
   if (!restoreFile.value) {
     return
@@ -293,125 +286,112 @@ function restoreConfiguration() {
     <div class="setup-timeline">
       <article v-for="step in steps" :key="step.label" class="setup-step">
         <div>
-          <StatusBadge :label="step.statusLabel || (step.tone === 'success' ? 'ready' : 'attention')" :tone="step.tone" />
+          <v-chip size="small" :color="toneColor(step.tone)">
+            {{ step.statusLabel || (step.tone === 'success' ? 'ready' : 'attention') }}
+          </v-chip>
           <span>{{ step.label }}</span>
           <strong>{{ step.value }}</strong>
           <p>{{ step.detail }}</p>
         </div>
-        <BaseButton v-if="step.target && step.tone !== 'success'" variant="secondary" size="sm" @click="$emit('navigate', step.target)">
-          <template #icon>
+        <v-btn v-if="step.target && step.tone !== 'success'" variant="outlined" size="small" @click="$emit('navigate', step.target)">
+          <template #prepend>
             <ArrowRight :size="16" />
           </template>
           Open
-        </BaseButton>
+        </v-btn>
       </article>
     </div>
 
-    <BaseCard title="Home Assistant">
+    <v-card class="panel-card" variant="flat">
+      <v-card-item>
+        <v-card-title>Home Assistant</v-card-title>
+      </v-card-item>
+      <v-card-text>
       <form class="firmware-form" @submit.prevent="saveConfiguration">
         <fieldset class="form-section">
           <legend>Required connection</legend>
 
-          <label class="form-field">
-            <span>Device name</span>
-            <input v-model="deviceName" type="text" maxlength="32" :disabled="saving" />
-            <small class="field-hint">Shown in local UI and backup metadata.</small>
-          </label>
+          <v-text-field v-model="deviceName" label="Device name" maxlength="32" :disabled="saving" hint="Shown in local UI and backup metadata." persistent-hint />
 
-          <label class="form-field">
-            <span>Home Assistant URL</span>
-            <input v-model="haUrl" type="url" maxlength="160" placeholder="https://homeassistant.local:8123" :disabled="saving" />
-            <small class="field-hint">Use the public HA URL, including scheme and port.</small>
-          </label>
+          <v-text-field v-model="haUrl" label="Home Assistant URL" type="url" maxlength="160" placeholder="https://homeassistant.local:8123" :disabled="saving" hint="Use the public HA URL, including scheme and port." persistent-hint />
 
-          <label class="form-field">
-            <span>Long-lived access token</span>
-            <input
-              v-model="haToken"
-              type="password"
-              maxlength="512"
-              autocomplete="new-password"
-              :placeholder="haConfigured ? 'Configured; leave blank to keep current token' : 'Paste token'"
-              :disabled="saving"
-            />
-            <small class="field-hint">Leave blank to keep the currently stored token.</small>
-          </label>
+          <v-text-field
+            v-model="haToken"
+            label="Long-lived access token"
+            type="password"
+            maxlength="512"
+            autocomplete="new-password"
+            :placeholder="haConfigured ? 'Configured; leave blank to keep current token' : 'Paste token'"
+            :disabled="saving"
+            hint="Leave blank to keep the currently stored token."
+            persistent-hint
+          />
         </fieldset>
 
         <fieldset class="form-section">
           <legend>Advanced connection</legend>
 
-          <label class="form-field">
-            <span>Connect address</span>
-            <input v-model="haConnectAddress" type="text" maxlength="96" placeholder="192.168.1.50 or 192.168.1.50:8123" :disabled="saving" />
-            <small class="field-hint">Optional direct host/IP when DNS or certificate hostname differs.</small>
-          </label>
+          <v-text-field v-model="haConnectAddress" label="Connect address" maxlength="96" placeholder="192.168.1.50 or 192.168.1.50:8123" :disabled="saving" hint="Optional direct host/IP when DNS or certificate hostname differs." persistent-hint />
 
-          <label class="form-field">
-            <span>TLS verification</span>
-            <select v-model="haTlsMode" :disabled="saving">
-              <option v-for="option in tlsModeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-            </select>
-          </label>
+          <v-row dense>
+            <v-col cols="12" md="6">
+              <v-select v-model="haTlsMode" label="TLS verification" :items="tlsModeOptions" item-title="label" item-value="value" :disabled="saving" hide-details />
+            </v-col>
+            <v-col cols="12" md="6">
+              <v-select v-model="haWebSocketTlsMode" label="WebSocket TLS verification" :items="webSocketTlsModeOptions" item-title="label" item-value="value" :disabled="saving" hide-details />
+            </v-col>
+          </v-row>
 
-          <label class="form-field">
-            <span>WebSocket TLS verification</span>
-            <select v-model="haWebSocketTlsMode" :disabled="saving">
-              <option v-for="option in webSocketTlsModeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-            </select>
-          </label>
+          <v-textarea
+            v-if="haTlsMode === 'custom_ca' || haWebSocketTlsMode === 'custom_ca'"
+            v-model="haCaCertPem"
+            label="Custom CA certificate"
+            rows="8"
+            maxlength="3900"
+            spellcheck="false"
+            :placeholder="haCaConfigured ? 'Configured; leave blank to keep current certificate' : '-----BEGIN CERTIFICATE-----'"
+            :disabled="saving"
+            hide-details
+          />
 
-          <label v-if="haTlsMode === 'custom_ca' || haWebSocketTlsMode === 'custom_ca'" class="form-field">
-            <span>Custom CA certificate</span>
-            <textarea
-              v-model="haCaCertPem"
-              rows="8"
-              maxlength="3900"
-              spellcheck="false"
-              :placeholder="haCaConfigured ? 'Configured; leave blank to keep current certificate' : '-----BEGIN CERTIFICATE-----'"
-              :disabled="saving"
-            />
-          </label>
-
-          <label
+          <v-checkbox
             v-if="haTlsMode !== 'insecure' || (haWebSocketTlsMode !== 'inherit' && haWebSocketTlsMode !== 'insecure')"
-            class="checkbox-field"
-          >
-            <input v-model="haSkipCertCommonNameCheck" type="checkbox" :disabled="saving" />
-            <span>Skip hostname check</span>
-          </label>
+            v-model="haSkipCertCommonNameCheck"
+            label="Skip hostname check"
+            :disabled="saving"
+            hide-details
+          />
 
-          <p v-if="haTlsMode === 'insecure'" class="notice notice--warning">Certificate verification is disabled.</p>
-          <p v-if="haWebSocketTlsMode === 'insecure'" class="notice notice--warning">WebSocket certificate verification is disabled.</p>
+          <v-alert v-if="haTlsMode === 'insecure'" text="Certificate verification is disabled." type="warning" />
+          <v-alert v-if="haWebSocketTlsMode === 'insecure'" text="WebSocket certificate verification is disabled." type="warning" />
         </fieldset>
 
-        <BaseButton variant="primary" type="submit" :loading="saving" :disabled="saving" block>
-          <template #icon>
+        <v-btn color="primary" variant="flat" type="submit" :loading="saving" :disabled="saving" block>
+          <template #prepend>
             <Save :size="17" />
           </template>
           Save Configuration
-        </BaseButton>
+        </v-btn>
 
-        <p v-if="saveMessage" class="notice notice--success" role="status">{{ saveMessage }}</p>
-        <ErrorState v-if="saveError" title="Configuration save failed" :message="saveError" />
+        <v-alert v-if="saveMessage" :text="saveMessage" type="success" role="status" />
+        <v-alert v-if="saveError" title="Configuration save failed" :text="saveError" type="error" role="alert" />
       </form>
-    </BaseCard>
+      </v-card-text>
+    </v-card>
 
-    <BaseCard title="Stored Values">
-      <template #actions>
-        <BaseButton
-          variant="secondary"
-          size="sm"
-          :loading="haConnectTesting"
-          :disabled="haConnectTesting || !haConfigured"
-          @click="$emit('testHa')"
-        >
-          <template #icon>
+    <v-card class="panel-card" variant="flat">
+      <v-card-item>
+        <v-card-title>Stored Values</v-card-title>
+        <template #append>
+          <v-btn variant="outlined" size="small" :loading="haConnectTesting" :disabled="haConnectTesting || !haConfigured" @click="$emit('testHa')">
+            <template #prepend>
             <RefreshCw :size="16" :class="{ 'is-spinning': haConnectTesting }" />
-          </template>
-          Test HA
-        </BaseButton>
-      </template>
+            </template>
+            Test HA
+          </v-btn>
+        </template>
+      </v-card-item>
+      <v-card-text>
 
       <div class="detail-grid">
         <div>
@@ -449,13 +429,10 @@ function restoreConfiguration() {
       </div>
 
       <div v-if="haConnectResult" class="mode-status-row">
-        <StatusBadge :label="haTestLabel" :tone="haTestTone" />
-        <StatusBadge :label="haConnectResult.status ? `HTTP ${haConnectResult.status}` : 'no status'" tone="neutral" />
-        <StatusBadge :label="`${haConnectResult.bodyBytes ?? 0} bytes`" tone="neutral" />
-        <StatusBadge
-          :label="haConnectResult.request?.usesConnectAddress ? 'connect address' : 'configured host'"
-          tone="neutral"
-        />
+        <v-chip size="small" :color="toneColor(haTestTone)">{{ haTestLabel }}</v-chip>
+        <v-chip size="small" color="secondary">{{ haConnectResult.status ? `HTTP ${haConnectResult.status}` : 'no status' }}</v-chip>
+        <v-chip size="small" color="secondary">{{ `${haConnectResult.bodyBytes ?? 0} bytes` }}</v-chip>
+        <v-chip size="small" color="secondary">{{ haConnectResult.request?.usesConnectAddress ? 'connect address' : 'configured host' }}</v-chip>
       </div>
       <div v-if="haConnectResult?.request" class="detail-grid">
         <div>
@@ -495,45 +472,47 @@ function restoreConfiguration() {
           <strong>{{ haConnectResult.transport?.tlsFlags ?? 0 }}</strong>
         </div>
       </div>
-      <p v-if="haConnectResult?.message" class="notice" :class="haConnectResult.connected ? 'notice--success' : 'notice--warning'">
-        {{ haConnectResult.message }}
-      </p>
-      <ErrorState v-if="haConnectError" title="Home Assistant test failed" :message="haConnectError" />
-    </BaseCard>
+      <v-alert v-if="haConnectResult?.message" :text="haConnectResult.message" :type="haConnectResult.connected ? 'success' : 'warning'" />
+      <v-alert v-if="haConnectError" title="Home Assistant test failed" :text="haConnectError" type="error" role="alert" />
+      </v-card-text>
+    </v-card>
 
-    <BaseCard title="Backup and Restore" subtitle="P4 local settings archive">
+    <v-card class="panel-card" variant="flat">
+      <v-card-item>
+        <v-card-title>Backup and Restore</v-card-title>
+        <v-card-subtitle>P4 local settings archive</v-card-subtitle>
+      </v-card-item>
+      <v-card-text>
       <div class="button-row">
-        <BaseButton variant="secondary" :loading="backupLoading" :disabled="backupLoading || restoring" @click="$emit('backup')">
-          <template #icon>
+        <v-btn variant="outlined" :loading="backupLoading" :disabled="backupLoading || restoring" @click="$emit('backup')">
+          <template #prepend>
             <Download :size="17" />
           </template>
           Download Backup
-        </BaseButton>
+        </v-btn>
       </div>
 
       <form class="firmware-form" @submit.prevent="restoreConfiguration">
-        <label class="form-field">
-          <span>Backup file</span>
-          <input type="file" accept="application/json,.json" :disabled="restoring" @change="onRestoreFileChange" />
-        </label>
+        <v-file-input label="Backup file" accept="application/json,.json" :disabled="restoring" hide-details @update:model-value="restoreFile = Array.isArray($event) ? $event[0] : $event" />
 
         <div class="selected-file" aria-live="polite">
           <strong>{{ restoreFile ? restoreFile.name : 'No file selected' }}</strong>
           <span v-if="restoreFile">{{ Math.ceil(restoreFile.size / 1024) }} KB</span>
         </div>
 
-        <BaseButton variant="primary" type="submit" :loading="restoring" :disabled="!restoreFile || restoring || backupLoading" block>
-          <template #icon>
+        <v-btn color="primary" variant="flat" type="submit" :loading="restoring" :disabled="!restoreFile || restoring || backupLoading" block>
+          <template #prepend>
             <Upload :size="17" />
           </template>
           Restore Backup
-        </BaseButton>
+        </v-btn>
       </form>
 
-      <p v-if="backupMessage" class="notice notice--success" role="status">{{ backupMessage }}</p>
-      <p v-if="restoreMessage" class="notice notice--success" role="status">{{ restoreMessage }}</p>
-      <ErrorState v-if="backupError" title="Backup failed" :message="backupError" />
-      <ErrorState v-if="restoreError" title="Restore failed" :message="restoreError" />
-    </BaseCard>
+      <v-alert v-if="backupMessage" :text="backupMessage" type="success" role="status" />
+      <v-alert v-if="restoreMessage" :text="restoreMessage" type="success" role="status" />
+      <v-alert v-if="backupError" title="Backup failed" :text="backupError" type="error" role="alert" />
+      <v-alert v-if="restoreError" title="Restore failed" :text="restoreError" type="error" role="alert" />
+      </v-card-text>
+    </v-card>
   </div>
 </template>

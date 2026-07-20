@@ -1,12 +1,8 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { Plus, RefreshCw, Save, Trash2 } from '@lucide/vue'
-import BaseButton from '../components/ui/BaseButton.vue'
-import BaseCard from '../components/ui/BaseCard.vue'
-import EmptyState from '../components/ui/EmptyState.vue'
-import ErrorState from '../components/ui/ErrorState.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
-import StatusBadge from '../components/ui/StatusBadge.vue'
+import { toneColor } from '../utils/vuetifyTone'
 
 const props = defineProps({
   config: {
@@ -437,103 +433,97 @@ function saveRows() {
   <div class="page-stack">
     <PageHeader title="Mappings" subtitle="Home Assistant entities mirrored as Zigbee endpoints">
       <template #actions>
-        <BaseButton variant="secondary" :loading="haEntitiesLoading" :disabled="haEntitiesLoading" @click="$emit('refreshEntities')">
-          <template #icon>
+        <v-btn variant="outlined" :loading="haEntitiesLoading" :disabled="haEntitiesLoading" @click="$emit('refreshEntities')">
+          <template #prepend>
             <RefreshCw :size="17" :class="{ 'is-spinning': haEntitiesLoading }" />
           </template>
           Load Entities
-        </BaseButton>
+        </v-btn>
       </template>
     </PageHeader>
 
-    <section class="workflow-grid" aria-label="Mapping workflow">
-      <article v-for="item in workflowItems" :key="item.label" class="workflow-step-card">
-        <StatusBadge :label="item.tone === 'success' ? 'ready' : item.tone" :tone="item.tone" />
-        <span>{{ item.label }}</span>
-        <strong>{{ item.value }}</strong>
-        <p>{{ item.detail }}</p>
-      </article>
-    </section>
+    <v-row dense tag="section" aria-label="Mapping workflow">
+      <v-col v-for="item in workflowItems" :key="item.label" cols="12" md="4">
+        <v-card tag="article" class="workflow-step-card" variant="flat">
+          <v-chip size="small" :color="toneColor(item.tone)">{{ item.tone === 'success' ? 'ready' : item.tone }}</v-chip>
+          <span>{{ item.label }}</span>
+          <strong>{{ item.value }}</strong>
+          <p>{{ item.detail }}</p>
+        </v-card>
+      </v-col>
+    </v-row>
 
-    <section class="summary-grid" aria-label="Mapping summary">
-      <article v-for="item in domainItems" :key="item.label" class="summary-tile">
-        <span>{{ domainLabel(item.label) }}</span>
-        <strong>{{ item.value }}</strong>
-        <small>{{ domainZigbeeTarget(item.label) }}</small>
-        <StatusBadge :label="item.value > 0 ? 'mapped' : 'empty'" :tone="item.value > 0 ? 'success' : 'neutral'" />
-      </article>
-    </section>
+    <v-row dense tag="section" aria-label="Mapping summary">
+      <v-col v-for="item in domainItems" :key="item.label" cols="12" sm="6" lg="3">
+        <v-card tag="article" class="summary-tile" variant="flat">
+          <span>{{ domainLabel(item.label) }}</span>
+          <strong>{{ item.value }}</strong>
+          <small>{{ domainZigbeeTarget(item.label) }}</small>
+          <v-chip size="small" :color="toneColor(item.value > 0 ? 'success' : 'neutral')">
+            {{ item.value > 0 ? 'mapped' : 'empty' }}
+          </v-chip>
+        </v-card>
+      </v-col>
+    </v-row>
 
-    <BaseCard title="Endpoint Plan" subtitle="Select the HA domain first; it controls the Zigbee device type.">
-      <template #actions>
-        <BaseButton variant="secondary" @click="addRow">
-          <template #icon>
+    <v-card class="panel-card" variant="flat">
+      <v-card-item>
+        <v-card-title>Endpoint Plan</v-card-title>
+        <v-card-subtitle>Select the HA domain first; it controls the Zigbee device type.</v-card-subtitle>
+        <template #append>
+        <div class="button-row">
+        <v-btn variant="outlined" @click="addRow">
+          <template #prepend>
             <Plus :size="17" />
           </template>
           Add Mapping
-        </BaseButton>
-        <BaseButton
-          variant="primary"
+        </v-btn>
+        <v-btn
+          color="primary"
+          variant="flat"
           :disabled="saving || !dirty || Boolean(localValidation)"
           :loading="saving"
           :title="saveDisabledReason || undefined"
           @click="saveRows"
         >
-          <template #icon>
+          <template #prepend>
             <Save :size="17" />
           </template>
           Save Changes
-        </BaseButton>
-      </template>
+        </v-btn>
+        </div>
+        </template>
+      </v-card-item>
+      <v-card-text>
 
-      <EmptyState
+      <v-alert
         v-if="rows.length === 0"
+        type="info"
+       
         title="No mappings"
-        message="Load Home Assistant entities for faster selection, then add the entities that should appear as Zigbee endpoints."
+        text="Load Home Assistant entities for faster selection, then add the entities that should appear as Zigbee endpoints."
       />
 
       <div v-else class="mapping-editor">
         <article v-for="(row, index) in rows" :key="`${index}-${row.entityId}`" class="mapping-editor-row">
           <header class="mapping-editor-row__summary">
             <div>
-              <StatusBadge :label="domainLabel(row.domain)" tone="neutral" />
+              <v-chip size="small" color="secondary">{{ domainLabel(row.domain) }}</v-chip>
               <strong>{{ row.name || row.entityId || `Endpoint ${row.endpointId}` }}</strong>
               <p>{{ domainZigbeeTarget(row.domain) }} / {{ row.entityId || 'No entity selected' }}</p>
             </div>
-            <BaseButton variant="ghost" size="icon" :disabled="saving" aria-label="Remove mapping" @click="removeRow(index)">
-              <template #icon>
-                <Trash2 :size="18" />
-              </template>
-            </BaseButton>
+            <v-btn variant="text" icon :disabled="saving" aria-label="Remove mapping" @click="removeRow(index)">
+              <Trash2 :size="18" />
+            </v-btn>
           </header>
 
-          <label class="form-field">
-            <span>Endpoint</span>
-            <input v-model.number="row.endpointId" type="number" min="1" max="240" :disabled="saving" />
-            <small class="field-hint">Stable Zigbee endpoint ID.</small>
-          </label>
+          <v-text-field v-model.number="row.endpointId" label="Endpoint" type="number" min="1" max="240" :disabled="saving" hint="Stable Zigbee endpoint ID." persistent-hint />
 
-          <label class="form-field">
-            <span>Domain</span>
-            <select v-model="row.domain" :disabled="saving" @change="onDomainChange(row, index)">
-              <option v-for="domain in domainOptions" :key="domain" :value="domain">{{ domainLabel(domain) }}</option>
-            </select>
-            <small class="field-hint">{{ domainZigbeeTarget(row.domain) }}</small>
-          </label>
+          <v-select v-model="row.domain" label="Domain" :items="domainOptions" :item-title="domainLabel" :disabled="saving" :hint="domainZigbeeTarget(row.domain)" persistent-hint @update:model-value="onDomainChange(row, index)" />
 
-          <label class="form-field">
-            <span>Sensor kind</span>
-            <select v-model="row.sensorKind" :disabled="saving || row.domain !== 'sensor'">
-              <option v-for="kind in sensorKindOptions" :key="kind" :value="kind">{{ kind }}</option>
-            </select>
-            <small class="field-hint">{{ row.domain === 'sensor' ? 'Controls the future Zigbee sensor type.' : 'Only used by sensor mappings.' }}</small>
-          </label>
+          <v-select v-model="row.sensorKind" label="Sensor kind" :items="sensorKindOptions" :disabled="saving || row.domain !== 'sensor'" :hint="row.domain === 'sensor' ? 'Controls the future Zigbee sensor type.' : 'Only used by sensor mappings.'" persistent-hint />
 
-          <label class="form-field">
-            <span>Name</span>
-            <input v-model.trim="row.name" type="text" maxlength="32" :disabled="saving" />
-            <small class="field-hint">Displayed name, max 32 characters.</small>
-          </label>
+          <v-text-field v-model.trim="row.name" label="Name" maxlength="32" :disabled="saving" hint="Displayed name, max 32 characters." persistent-hint />
 
           <div class="form-field mapping-editor-row__entity">
             <span>Entity ID</span>
@@ -588,13 +578,18 @@ function saveRows() {
         </article>
       </div>
 
-      <p v-if="localValidation" class="notice notice--warning">{{ localValidation }}</p>
-      <p v-if="saveMessage" class="notice notice--success" role="status">{{ saveMessage }}</p>
-      <ErrorState v-if="saveError" title="Mappings save failed" :message="saveError" />
-      <ErrorState v-if="haEntitiesError" title="Home Assistant entities failed" :message="haEntitiesError" />
-    </BaseCard>
+      <v-alert v-if="localValidation" :text="localValidation" type="warning" />
+      <v-alert v-if="saveMessage" :text="saveMessage" type="success" role="status" />
+      <v-alert v-if="saveError" title="Mappings save failed" :text="saveError" type="error" role="alert" />
+      <v-alert v-if="haEntitiesError" title="Home Assistant entities failed" :text="haEntitiesError" type="error" role="alert" />
+      </v-card-text>
+    </v-card>
 
-    <BaseCard v-if="advancedMode" title="Validation">
+    <v-card v-if="advancedMode" class="panel-card" variant="flat">
+      <v-card-item>
+        <v-card-title>Validation</v-card-title>
+      </v-card-item>
+      <v-card-text>
       <div class="detail-grid">
         <div>
           <span>Stored mappings</span>
@@ -613,6 +608,7 @@ function saveRows() {
           <strong>restart H2</strong>
         </div>
       </div>
-    </BaseCard>
+      </v-card-text>
+    </v-card>
   </div>
 </template>

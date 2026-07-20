@@ -12,8 +12,6 @@ import MappingsPage from './pages/MappingsPage.vue'
 import NetworkPage from './pages/NetworkPage.vue'
 import OverviewPage from './pages/OverviewPage.vue'
 import SetupPage from './pages/SetupPage.vue'
-import BaseButton from './components/ui/BaseButton.vue'
-import ErrorState from './components/ui/ErrorState.vue'
 
 const { theme } = useTheme()
 
@@ -804,8 +802,18 @@ async function checkFirmwareVersion() {
   }
 }
 
+function fileFromInputPayload(payload) {
+  if (typeof File !== 'undefined' && payload instanceof File) {
+    return payload
+  }
+  if (Array.isArray(payload)) {
+    return payload[0] ?? null
+  }
+  return payload?.target?.files?.[0] ?? null
+}
+
 function onFirmwareFileChange(event) {
-  firmwareFile.value = event.target.files?.[0] ?? null
+  firmwareFile.value = fileFromInputPayload(event)
   uploadError.value = ''
   uploadMessage.value = ''
   uploadProgress.value = 0
@@ -1196,7 +1204,7 @@ async function setDeviceState(payload) {
 }
 
 function onH2FirmwareFileChange(event) {
-  h2FirmwareFile.value = event.target.files?.[0] ?? null
+  h2FirmwareFile.value = fileFromInputPayload(event)
   h2UploadError.value = ''
   h2UploadMessage.value = ''
   h2UploadProgress.value = 0
@@ -1546,43 +1554,46 @@ onBeforeUnmount(() => {
 <template>
   <v-app :theme="theme" class="zigbee-mirror-app">
   <section v-if="!authReady" class="auth-shell">
-    <div class="auth-panel">
+    <v-card class="auth-panel" variant="flat">
       <div class="auth-panel__brand">
         <span>TaHoma + Home Assistant</span>
         <h1>Zigbee Mirror</h1>
       </div>
       <p class="auth-panel__status">Loading...</p>
-    </div>
+    </v-card>
   </section>
 
   <section v-else-if="!authAuthenticated" class="auth-shell">
-    <form class="auth-panel" @submit.prevent="submitAuth">
+    <v-card tag="form" class="auth-panel" variant="flat" @submit.prevent="submitAuth">
       <div class="auth-panel__brand">
         <span>TaHoma + Home Assistant</span>
         <h1>{{ authConfigured ? 'Sign in' : 'Create admin password' }}</h1>
       </div>
 
-      <label class="form-field">
-        <span>Admin password</span>
-        <input
-          v-model="authPassword"
-          type="password"
-          :autocomplete="authConfigured ? 'current-password' : 'new-password'"
-          autofocus
-        />
-      </label>
+      <v-text-field
+        v-model="authPassword"
+        label="Admin password"
+        type="password"
+        :autocomplete="authConfigured ? 'current-password' : 'new-password'"
+        autofocus
+        hide-details
+      />
 
-      <label v-if="!authConfigured" class="form-field">
-        <span>Confirm password</span>
-        <input v-model="authPasswordConfirm" type="password" autocomplete="new-password" />
-      </label>
+      <v-text-field
+        v-if="!authConfigured"
+        v-model="authPasswordConfirm"
+        label="Confirm password"
+        type="password"
+        autocomplete="new-password"
+        hide-details
+      />
 
-      <ErrorState v-if="authError" title="Authentication failed" :message="authError" />
+      <v-alert v-if="authError" title="Authentication failed" :text="authError" type="error" role="alert" />
 
-      <BaseButton variant="primary" type="submit" :loading="authLoading" :disabled="authLoading" block>
+      <v-btn color="primary" variant="flat" type="submit" :loading="authLoading" :disabled="authLoading" block>
         {{ authConfigured ? 'Sign in' : 'Create password' }}
-      </BaseButton>
-    </form>
+      </v-btn>
+    </v-card>
   </section>
 
   <AppLayout
@@ -1604,7 +1615,7 @@ onBeforeUnmount(() => {
       @reload="reloadUi"
     />
 
-    <ErrorState v-if="error" title="Request failed" :message="error" />
+    <v-alert v-if="error" title="Request failed" :text="error" type="error" role="alert" />
 
     <OverviewPage
       v-if="currentPage.id === 'overview'"

@@ -2,7 +2,6 @@
 import { LogOut, Menu, PanelLeftClose, PanelLeftOpen, RefreshCcw } from '@lucide/vue'
 import { computed } from 'vue'
 import { useDisplay } from 'vuetify'
-import BaseButton from './ui/BaseButton.vue'
 import ThemeToggle from './ThemeToggle.vue'
 
 const props = defineProps({
@@ -54,25 +53,21 @@ function changeUiMode(mode) {
 <template>
   <v-app-bar class="topbar" :height="appBarHeight" flat tag="header">
     <div class="topbar__leading">
-      <BaseButton class="mobile-only" variant="ghost" size="icon" aria-label="Open menu" @click="$emit('openMobileMenu')">
-        <template #icon>
-          <Menu :size="20" />
-        </template>
-      </BaseButton>
+      <v-btn class="mobile-only" variant="text" icon aria-label="Open menu" @click="$emit('openMobileMenu')">
+        <Menu :size="20" />
+      </v-btn>
 
-      <BaseButton
+      <v-btn
         class="desktop-only"
-        variant="ghost"
-        size="icon"
+        variant="text"
+        icon
         :aria-label="sidebarLabel"
         :title="sidebarLabel"
         @click="$emit('toggleSidebar')"
       >
-        <template #icon>
-          <PanelLeftOpen v-if="sidebarCollapsed" :size="19" />
-          <PanelLeftClose v-else :size="19" />
-        </template>
-      </BaseButton>
+        <PanelLeftOpen v-if="sidebarCollapsed" :size="19" />
+        <PanelLeftClose v-else :size="19" />
+      </v-btn>
 
       <div class="topbar__title">
         <span>TaHoma + Home Assistant</span>
@@ -105,24 +100,22 @@ function changeUiMode(mode) {
           </v-btn>
         </v-btn-toggle>
         <ThemeToggle />
-        <BaseButton
+        <v-btn
           v-if="showLogout"
-          variant="ghost"
-          size="icon"
+          variant="text"
+          icon
           aria-label="Sign out"
           title="Sign out"
           @click="$emit('logout')"
         >
-          <template #icon>
-            <LogOut :size="17" />
-          </template>
-        </BaseButton>
-        <BaseButton variant="secondary" :loading="loading" :disabled="loading" @click="$emit('refresh')">
-          <template #icon>
+          <LogOut :size="17" />
+        </v-btn>
+        <v-btn variant="outlined" :loading="loading" :disabled="loading" @click="$emit('refresh')">
+          <template #prepend>
             <RefreshCcw :size="17" :class="{ 'is-spinning': loading }" />
           </template>
           Refresh
-        </BaseButton>
+        </v-btn>
       </div>
     </template>
   </v-app-bar>

@@ -2,7 +2,6 @@
 import { Cpu, PanelLeftClose, PanelLeftOpen, X } from '@lucide/vue'
 import { computed } from 'vue'
 import { useDisplay } from 'vuetify'
-import BaseButton from './ui/BaseButton.vue'
 import NavigationMenu from './NavigationMenu.vue'
 
 const props = defineProps({
@@ -58,11 +57,9 @@ function onDrawerUpdate(value) {
         <strong>Zigbee Mirror</strong>
         <span>ESP32-P4</span>
       </div>
-      <BaseButton class="sidebar__close mobile-only" variant="ghost" size="icon" aria-label="Close menu" @click="$emit('closeMobile')">
-        <template #icon>
-          <X :size="18" />
-        </template>
-      </BaseButton>
+      <v-btn class="sidebar__close mobile-only" variant="text" icon aria-label="Close menu" @click="$emit('closeMobile')">
+        <X :size="18" />
+      </v-btn>
     </div>
 
     <NavigationMenu :items="items" :active-id="activeId" :collapsed="rail" @navigate="$emit('navigate', $event)" />
@@ -72,19 +69,17 @@ function onDrawerUpdate(value) {
         <span class="sidebar__status-dot" aria-hidden="true"></span>
         <span>Local bridge</span>
       </div>
-      <BaseButton
+      <v-btn
         class="desktop-only"
-        variant="ghost"
-        size="icon"
+        variant="text"
+        icon
         :aria-label="collapseLabel"
         :title="collapseLabel"
         @click="$emit('toggleCollapsed')"
       >
-        <template #icon>
-          <PanelLeftOpen v-if="collapsed" :size="18" />
-          <PanelLeftClose v-else :size="18" />
-        </template>
-      </BaseButton>
+        <PanelLeftOpen v-if="collapsed" :size="18" />
+        <PanelLeftClose v-else :size="18" />
+      </v-btn>
     </div>
   </v-navigation-drawer>
 </template>

@@ -6,6 +6,7 @@ export default createVuetify({
     VAlert: {
       border: 'start',
       density: 'comfortable',
+      icon: false,
       rounded: 'lg',
       variant: 'tonal',
     },
@@ -24,6 +25,14 @@ export default createVuetify({
       rounded: 'pill',
       variant: 'tonal',
     },
+    VCheckbox: {
+      density: 'comfortable',
+    },
+    VFileInput: {
+      density: 'comfortable',
+      prependIcon: '',
+      variant: 'outlined',
+    },
     VList: {
       bgColor: 'transparent',
       density: 'comfortable',
@@ -31,6 +40,18 @@ export default createVuetify({
     },
     VListItem: {
       rounded: 'lg',
+    },
+    VSelect: {
+      density: 'comfortable',
+      variant: 'outlined',
+    },
+    VTextField: {
+      density: 'comfortable',
+      variant: 'outlined',
+    },
+    VTextarea: {
+      density: 'comfortable',
+      variant: 'outlined',
     },
   },
   display: {

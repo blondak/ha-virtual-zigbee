@@ -66,9 +66,9 @@ function navigate(id) {
     />
 
     <v-main class="app-shell__body">
-      <main id="main-content" class="app-main" tabindex="-1">
+      <v-container id="main-content" tag="main" class="app-main" fluid tabindex="-1">
         <slot />
-      </main>
+      </v-container>
     </v-main>
   </v-layout>
 </template>

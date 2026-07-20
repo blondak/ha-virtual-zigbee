@@ -1,11 +1,8 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { RefreshCw, RotateCcw, Save } from '@lucide/vue'
-import BaseButton from '../components/ui/BaseButton.vue'
-import BaseCard from '../components/ui/BaseCard.vue'
-import ErrorState from '../components/ui/ErrorState.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
-import StatusBadge from '../components/ui/StatusBadge.vue'
+import { toneColor } from '../utils/vuetifyTone'
 
 const props = defineProps({
   networkConfig: {
@@ -186,10 +183,6 @@ const localValidation = computed(() => {
 
 const dirty = computed(() => comparableConfig(payloadFromState()) !== comparableConfig(storedConfig.value))
 
-function selectMode(nextMode) {
-  mode.value = nextMode
-}
-
 function saveNetworkConfig() {
   if (localValidation.value) {
     return
@@ -206,21 +199,26 @@ function displayValue(value) {
   <div class="page-stack">
     <PageHeader title="Network" subtitle="Ethernet address and resolver settings">
       <template #actions>
-        <BaseButton variant="secondary" size="sm" :disabled="loading" :loading="loading" @click="$emit('refresh')">
-          <template #icon>
+        <v-btn variant="outlined" size="small" :disabled="loading" :loading="loading" @click="$emit('refresh')">
+          <template #prepend>
             <RefreshCw :size="16" :class="{ 'is-spinning': loading }" />
           </template>
           Refresh
-        </BaseButton>
+        </v-btn>
       </template>
     </PageHeader>
 
-    <div class="content-grid">
-      <BaseCard title="Runtime">
+    <v-row dense align="start">
+      <v-col cols="12" md="6">
+      <v-card class="panel-card" variant="flat">
+        <v-card-item>
+          <v-card-title>Runtime</v-card-title>
+        </v-card-item>
+        <v-card-text>
         <div class="mode-status-row">
-          <StatusBadge :label="linkLabel" :tone="linkTone" />
-          <StatusBadge :label="modeLabel" :tone="statusModeTone" />
-          <StatusBadge v-if="restartRequired" label="restart required" tone="warning" />
+          <v-chip size="small" :color="toneColor(linkTone)">{{ linkLabel }}</v-chip>
+          <v-chip size="small" :color="toneColor(statusModeTone)">{{ modeLabel }}</v-chip>
+          <v-chip v-if="restartRequired" size="small" color="warning">restart required</v-chip>
         </div>
         <div class="detail-grid">
           <div>
@@ -252,87 +250,90 @@ function displayValue(value) {
             <strong>{{ displayValue(networkStatus?.dns?.fallback) }}</strong>
           </div>
         </div>
-        <ErrorState v-if="networkStatusError" title="Network status failed" :message="networkStatusError" />
-      </BaseCard>
+        <v-alert v-if="networkStatusError" title="Network status failed" :text="networkStatusError" type="error" role="alert" />
+        </v-card-text>
+      </v-card>
+      </v-col>
 
-      <BaseCard title="Settings">
+      <v-col cols="12" md="6">
+      <v-card class="panel-card" variant="flat">
+        <v-card-item>
+          <v-card-title>Settings</v-card-title>
+        </v-card-item>
+        <v-card-text>
         <form class="firmware-form" @submit.prevent="saveNetworkConfig">
-          <label class="form-field">
-            <span>Hostname</span>
-            <input v-model="hostname" type="text" maxlength="32" placeholder="zigbee-mirror" :disabled="saving" />
-          </label>
+          <v-text-field
+            v-model="hostname"
+            label="Hostname"
+            maxlength="32"
+            placeholder="zigbee-mirror"
+            :disabled="saving"
+            hide-details
+          />
 
-          <div class="mode-options" role="radiogroup" aria-label="IPv4 mode">
-            <button
+          <v-btn-toggle v-model="mode" class="mode-options" mandatory divided aria-label="IPv4 mode">
+            <v-btn
               v-for="option in modeOptions"
               :key="option.id"
-              type="button"
               class="mode-option"
-              :class="{ 'is-selected': mode === option.id }"
-              :aria-checked="mode === option.id"
-              role="radio"
+              :value="option.id"
               :disabled="saving"
-              @click="selectMode(option.id)"
             >
               <strong>{{ option.label }}</strong>
               <span>{{ option.detail }}</span>
-            </button>
-          </div>
+            </v-btn>
+          </v-btn-toggle>
 
-          <div v-if="mode === 'static'" class="form-grid">
-            <label class="form-field">
-              <span>IPv4 address</span>
-              <input v-model="ipv4Address" type="text" inputmode="numeric" maxlength="15" placeholder="192.168.1.42" :disabled="saving" />
-            </label>
-            <label class="form-field">
-              <span>Netmask</span>
-              <input v-model="ipv4Netmask" type="text" inputmode="numeric" maxlength="15" placeholder="255.255.255.0" :disabled="saving" />
-            </label>
-            <label class="form-field">
-              <span>Gateway</span>
-              <input v-model="ipv4Gateway" type="text" inputmode="numeric" maxlength="15" placeholder="192.168.1.1" :disabled="saving" />
-            </label>
-          </div>
+          <v-row v-if="mode === 'static'" dense>
+            <v-col cols="12" sm="4">
+              <v-text-field v-model="ipv4Address" label="IPv4 address" inputmode="numeric" maxlength="15" placeholder="192.168.1.42" :disabled="saving" hide-details />
+            </v-col>
+            <v-col cols="12" sm="4">
+              <v-text-field v-model="ipv4Netmask" label="Netmask" inputmode="numeric" maxlength="15" placeholder="255.255.255.0" :disabled="saving" hide-details />
+            </v-col>
+            <v-col cols="12" sm="4">
+              <v-text-field v-model="ipv4Gateway" label="Gateway" inputmode="numeric" maxlength="15" placeholder="192.168.1.1" :disabled="saving" hide-details />
+            </v-col>
+          </v-row>
 
-          <div class="form-grid">
-            <label class="form-field">
-              <span>DNS main</span>
-              <input v-model="dnsMain" type="text" inputmode="numeric" maxlength="15" placeholder="192.168.1.1" :disabled="saving" />
-            </label>
-            <label class="form-field">
-              <span>DNS backup</span>
-              <input v-model="dnsBackup" type="text" inputmode="numeric" maxlength="15" placeholder="1.1.1.1" :disabled="saving" />
-            </label>
-            <label class="form-field">
-              <span>DNS fallback</span>
-              <input v-model="dnsFallback" type="text" inputmode="numeric" maxlength="15" placeholder="8.8.8.8" :disabled="saving" />
-            </label>
-          </div>
+          <v-row dense>
+            <v-col cols="12" sm="4">
+              <v-text-field v-model="dnsMain" label="DNS main" inputmode="numeric" maxlength="15" placeholder="192.168.1.1" :disabled="saving" hide-details />
+            </v-col>
+            <v-col cols="12" sm="4">
+              <v-text-field v-model="dnsBackup" label="DNS backup" inputmode="numeric" maxlength="15" placeholder="1.1.1.1" :disabled="saving" hide-details />
+            </v-col>
+            <v-col cols="12" sm="4">
+              <v-text-field v-model="dnsFallback" label="DNS fallback" inputmode="numeric" maxlength="15" placeholder="8.8.8.8" :disabled="saving" hide-details />
+            </v-col>
+          </v-row>
 
-          <p v-if="restartRequired" class="notice notice--warning">Restart P4 to apply saved network settings.</p>
-          <p v-if="localValidation" class="notice notice--warning">{{ localValidation }}</p>
-          <p v-if="saveMessage" class="notice notice--success" role="status">{{ saveMessage }}</p>
-          <p v-if="restartMessage" class="notice notice--success" role="status">{{ restartMessage }}</p>
-          <ErrorState v-if="networkConfigError" title="Network configuration failed" :message="networkConfigError" />
-          <ErrorState v-if="saveError" title="Network save failed" :message="saveError" />
-          <ErrorState v-if="restartError" title="P4 restart failed" :message="restartError" />
+          <v-alert v-if="restartRequired" text="Restart P4 to apply saved network settings." type="warning" />
+          <v-alert v-if="localValidation" :text="localValidation" type="warning" />
+          <v-alert v-if="saveMessage" :text="saveMessage" type="success" role="status" />
+          <v-alert v-if="restartMessage" :text="restartMessage" type="success" role="status" />
+          <v-alert v-if="networkConfigError" title="Network configuration failed" :text="networkConfigError" type="error" role="alert" />
+          <v-alert v-if="saveError" title="Network save failed" :text="saveError" type="error" role="alert" />
+          <v-alert v-if="restartError" title="P4 restart failed" :text="restartError" type="error" role="alert" />
 
           <div class="button-row">
-            <BaseButton variant="primary" type="submit" :disabled="saving || !dirty || Boolean(localValidation)" :loading="saving">
-              <template #icon>
+            <v-btn color="primary" variant="flat" type="submit" :disabled="saving || !dirty || Boolean(localValidation)" :loading="saving">
+              <template #prepend>
                 <Save :size="17" />
               </template>
               Save
-            </BaseButton>
-            <BaseButton variant="secondary" :disabled="restarting || !restartRequired" :loading="restarting" @click="$emit('restart')">
-              <template #icon>
+            </v-btn>
+            <v-btn variant="outlined" :disabled="restarting || !restartRequired" :loading="restarting" @click="$emit('restart')">
+              <template #prepend>
                 <RotateCcw :size="17" />
               </template>
               Restart P4
-            </BaseButton>
+            </v-btn>
           </div>
         </form>
-      </BaseCard>
-    </div>
+        </v-card-text>
+      </v-card>
+      </v-col>
+    </v-row>
   </div>
 </template>

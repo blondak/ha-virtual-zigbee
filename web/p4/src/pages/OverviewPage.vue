@@ -1,11 +1,8 @@
 <script setup>
 import { computed } from 'vue'
 import { ArrowRight, RefreshCw } from '@lucide/vue'
-import BaseButton from '../components/ui/BaseButton.vue'
-import BaseCard from '../components/ui/BaseCard.vue'
-import LoadingState from '../components/ui/LoadingState.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
-import StatusBadge from '../components/ui/StatusBadge.vue'
+import { toneColor } from '../utils/vuetifyTone'
 
 const props = defineProps({
   health: {
@@ -181,49 +178,66 @@ function navigateToAction() {
   <div class="page-stack">
     <PageHeader title="Dashboard" subtitle="Bridge readiness and runtime summary">
       <template #actions>
-        <BaseButton variant="secondary" size="sm" :disabled="loading" :loading="loading" @click="$emit('refresh')">
-          <template #icon>
+        <v-btn variant="outlined" size="small" :disabled="loading" :loading="loading" @click="$emit('refresh')">
+          <template #prepend>
             <RefreshCw :size="16" :class="{ 'is-spinning': loading }" />
           </template>
           Refresh
-        </BaseButton>
+        </v-btn>
       </template>
     </PageHeader>
 
-    <LoadingState v-if="loading && !health && !config" label="Loading bridge state" />
+    <div v-if="loading && !health && !config" class="state-block state-block--loading" role="status" aria-live="polite">
+      <v-progress-circular color="primary" indeterminate size="22" width="3" aria-hidden="true" />
+      <span>Loading bridge state</span>
+    </div>
 
-    <section class="summary-grid" aria-label="Bridge summary">
-      <article v-for="item in summaryItems" :key="item.label" class="summary-tile">
-        <span>{{ item.label }}</span>
-        <strong>{{ item.value }}</strong>
-        <small>{{ item.detail }}</small>
-        <StatusBadge :label="item.tone" :tone="item.tone" />
-      </article>
-    </section>
-
-    <BaseCard title="Next Action" :tone="nextAction.tone === 'warning' ? 'danger' : 'default'">
-      <div class="next-action">
-        <div>
-          <StatusBadge :label="nextAction.tone === 'success' ? 'ready' : 'attention'" :tone="nextAction.tone" />
-          <strong>{{ nextAction.title }}</strong>
-          <p>{{ nextAction.detail }}</p>
-        </div>
-        <BaseButton v-if="nextAction.target" variant="primary" @click="navigateToAction">
-          <template #icon>
-            <ArrowRight :size="17" />
-          </template>
-          Open
-        </BaseButton>
-      </div>
-    </BaseCard>
-
-    <BaseCard title="Runtime Details">
-      <div class="detail-grid">
-        <div v-for="item in runtimeItems" :key="item.label">
+    <v-row dense tag="section" aria-label="Bridge summary">
+      <v-col v-for="item in summaryItems" :key="item.label" cols="12" sm="6" lg="3">
+        <v-card tag="article" class="summary-tile" variant="flat">
           <span>{{ item.label }}</span>
           <strong>{{ item.value }}</strong>
+          <small>{{ item.detail }}</small>
+          <v-chip size="small" :color="toneColor(item.tone)">{{ item.tone }}</v-chip>
+        </v-card>
+      </v-col>
+    </v-row>
+
+    <v-card class="panel-card" variant="flat">
+      <v-card-item>
+        <v-card-title>Next Action</v-card-title>
+      </v-card-item>
+      <v-card-text>
+        <div class="next-action">
+          <div>
+            <v-chip size="small" :color="toneColor(nextAction.tone)">
+              {{ nextAction.tone === 'success' ? 'ready' : 'attention' }}
+            </v-chip>
+            <strong>{{ nextAction.title }}</strong>
+            <p>{{ nextAction.detail }}</p>
+          </div>
+          <v-btn v-if="nextAction.target" color="primary" variant="flat" @click="navigateToAction">
+            <template #prepend>
+              <ArrowRight :size="17" />
+            </template>
+            Open
+          </v-btn>
         </div>
-      </div>
-    </BaseCard>
+      </v-card-text>
+    </v-card>
+
+    <v-card class="panel-card" variant="flat">
+      <v-card-item>
+        <v-card-title>Runtime Details</v-card-title>
+      </v-card-item>
+      <v-card-text>
+        <div class="detail-grid">
+          <div v-for="item in runtimeItems" :key="item.label">
+            <span>{{ item.label }}</span>
+            <strong>{{ item.value }}</strong>
+          </div>
+        </div>
+      </v-card-text>
+    </v-card>
   </div>
 </template>

@@ -1,13 +1,8 @@
 <script setup>
 import { computed } from 'vue'
 import { Power, PowerOff, RefreshCw } from '@lucide/vue'
-import BaseButton from '../components/ui/BaseButton.vue'
-import BaseCard from '../components/ui/BaseCard.vue'
-import EmptyState from '../components/ui/EmptyState.vue'
-import ErrorState from '../components/ui/ErrorState.vue'
-import LoadingState from '../components/ui/LoadingState.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
-import StatusBadge from '../components/ui/StatusBadge.vue'
+import { toneColor } from '../utils/vuetifyTone'
 
 const props = defineProps({
   deviceStates: {
@@ -140,34 +135,45 @@ function sendState(device, state) {
   <div class="page-stack">
     <PageHeader title="Devices" subtitle="Runtime state for mapped Home Assistant entities">
       <template #actions>
-        <BaseButton variant="secondary" size="sm" :disabled="loading" :loading="loading" @click="$emit('refresh')">
-          <template #icon>
+        <v-btn variant="outlined" size="small" :disabled="loading" :loading="loading" @click="$emit('refresh')">
+          <template #prepend>
             <RefreshCw :size="16" :class="{ 'is-spinning': loading }" />
           </template>
           Refresh
-        </BaseButton>
+        </v-btn>
       </template>
     </PageHeader>
 
-    <LoadingState v-if="loading && !deviceStates" label="Loading device states" />
-    <ErrorState v-if="error" title="Device state load failed" :message="error" />
-    <ErrorState v-if="commandError" title="Device command failed" :message="commandError" />
-    <p v-if="commandMessage" class="notice notice--success">{{ commandMessage }}</p>
+    <div v-if="loading && !deviceStates" class="state-block state-block--loading" role="status" aria-live="polite">
+      <v-progress-circular color="primary" indeterminate size="22" width="3" aria-hidden="true" />
+      <span>Loading device states</span>
+    </div>
+    <v-alert v-if="error" title="Device state load failed" :text="error" type="error" role="alert" />
+    <v-alert v-if="commandError" title="Device command failed" :text="commandError" type="error" role="alert" />
+    <v-alert v-if="commandMessage" :text="commandMessage" type="success" role="status" />
 
-    <section class="summary-grid device-summary-grid" aria-label="Device summary">
-      <article v-for="item in summaryItems" :key="item.label" class="summary-tile">
-        <span>{{ item.label }}</span>
-        <strong>{{ item.value }}</strong>
-        <small>{{ item.detail }}</small>
-        <StatusBadge :label="item.tone" :tone="item.tone" />
-      </article>
-    </section>
+    <v-row dense tag="section" class="device-summary-grid" aria-label="Device summary">
+      <v-col v-for="item in summaryItems" :key="item.label" cols="12" sm="6" lg="3">
+        <v-card tag="article" class="summary-tile" variant="flat">
+          <span>{{ item.label }}</span>
+          <strong>{{ item.value }}</strong>
+          <small>{{ item.detail }}</small>
+          <v-chip size="small" :color="toneColor(item.tone)">{{ item.tone }}</v-chip>
+        </v-card>
+      </v-col>
+    </v-row>
 
-    <BaseCard title="Mapped Device States">
-      <EmptyState
+    <v-card class="panel-card" variant="flat">
+      <v-card-item>
+        <v-card-title>Mapped Device States</v-card-title>
+      </v-card-item>
+      <v-card-text>
+      <v-alert
         v-if="!loading && devices.length === 0"
+        type="info"
+       
         title="No mapped devices"
-        message="Add mappings before device state can be shown here."
+        text="Add mappings before device state can be shown here."
       />
 
       <div v-else class="device-state-list">
@@ -178,7 +184,7 @@ function sendState(device, state) {
               <strong>{{ device.name || device.entityId }}</strong>
               <p>{{ device.entityId }}</p>
             </div>
-            <StatusBadge :label="stateLabel(device)" :tone="stateTone(device)" />
+            <v-chip size="small" :color="toneColor(stateTone(device))">{{ stateLabel(device) }}</v-chip>
           </div>
 
           <div class="device-state-row__details">
@@ -202,32 +208,33 @@ function sendState(device, state) {
 
           <div class="device-state-row__actions">
             <template v-if="device.controllable">
-              <BaseButton
-                variant="primary"
-                size="sm"
+              <v-btn
+                color="primary"
+                variant="flat"
+                size="small"
                 :disabled="!canSendCommand(device, 'on')"
                 :loading="commandBusy(device)"
                 @click="sendState(device, 'on')"
               >
-                <template #icon>
+                <template #prepend>
                   <Power :size="16" />
                 </template>
                 On
-              </BaseButton>
-              <BaseButton
-                variant="secondary"
-                size="sm"
+              </v-btn>
+              <v-btn
+                variant="outlined"
+                size="small"
                 :disabled="!canSendCommand(device, 'off')"
                 :loading="commandBusy(device)"
                 @click="sendState(device, 'off')"
               >
-                <template #icon>
+                <template #prepend>
                   <PowerOff :size="16" />
                 </template>
                 Off
-              </BaseButton>
+              </v-btn>
             </template>
-            <StatusBadge v-else label="read only" tone="neutral" />
+            <v-chip v-else size="small" color="secondary">read only</v-chip>
           </div>
 
           <p v-if="device.ha?.message && !device.ha.ok" class="device-state-row__message">
@@ -235,6 +242,7 @@ function sendState(device, state) {
           </p>
         </article>
       </div>
-    </BaseCard>
+      </v-card-text>
+    </v-card>
   </div>
 </template>

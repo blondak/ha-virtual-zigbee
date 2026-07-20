@@ -1,6 +1,5 @@
 <script setup>
 import { RefreshCcw } from '@lucide/vue'
-import BaseButton from './ui/BaseButton.vue'
 
 defineProps({
   currentVersion: {
@@ -22,11 +21,11 @@ defineEmits(['reload'])
       <strong>New firmware is running</strong>
       <p>UI was loaded from {{ currentVersion }}, device now reports {{ detectedVersion }}.</p>
     </div>
-    <BaseButton variant="primary" @click="$emit('reload')">
-      <template #icon>
+    <v-btn color="primary" variant="flat" @click="$emit('reload')">
+      <template #prepend>
         <RefreshCcw :size="17" />
       </template>
       Reload UI
-    </BaseButton>
+    </v-btn>
   </section>
 </template>

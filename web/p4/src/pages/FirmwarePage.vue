@@ -1,12 +1,9 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Upload } from '@lucide/vue'
-import BaseButton from '../components/ui/BaseButton.vue'
-import BaseCard from '../components/ui/BaseCard.vue'
-import ErrorState from '../components/ui/ErrorState.vue'
 import JsonBlock from '../components/ui/JsonBlock.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
-import StatusBadge from '../components/ui/StatusBadge.vue'
+import { toneColor } from '../utils/vuetifyTone'
 
 const props = defineProps({
   ota: {
@@ -301,35 +298,48 @@ function formatBytesPerSecond(value) {
   <div class="page-stack">
     <PageHeader title="Firmware" subtitle="P4 and H2 firmware status and upload" />
 
-    <section class="summary-grid" aria-label="Firmware summary">
-      <article class="summary-tile">
-        <span>P4 firmware</span>
-        <strong>{{ p4Version }}</strong>
-        <small>{{ p4Build.compact || p4Build.timestamp || '-' }}</small>
-        <StatusBadge :label="p4State" :tone="p4StateTone" />
-      </article>
-      <article class="summary-tile">
-        <span>H2 firmware</span>
-        <strong>{{ h2Version }}</strong>
-        <small>{{ h2Firmware.buildTimestamp || h2Status?.message || '-' }}</small>
-        <StatusBadge :label="h2Reachable ? 'online' : 'offline'" :tone="h2RuntimeTone" />
-      </article>
-      <article class="summary-tile">
-        <span>H2 flasher</span>
-        <strong>{{ h2FlashSupported ? 'Ready' : 'Pending' }}</strong>
-        <small>{{ h2Link?.transport || '-' }}</small>
-        <StatusBadge :label="h2FlashSupported ? 'ready' : 'pending'" :tone="h2FlashTone" />
-      </article>
-      <article class="summary-tile">
-        <span>Next partition</span>
-        <strong>{{ ota?.next?.label || '-' }}</strong>
-        <small>{{ ota?.next ? formatBytes(ota.next.size) : '-' }}</small>
-        <StatusBadge label="ota" tone="neutral" />
-      </article>
-    </section>
+    <v-row dense tag="section" aria-label="Firmware summary">
+      <v-col cols="12" sm="6" lg="3">
+        <v-card tag="article" class="summary-tile" variant="flat">
+          <span>P4 firmware</span>
+          <strong>{{ p4Version }}</strong>
+          <small>{{ p4Build.compact || p4Build.timestamp || '-' }}</small>
+          <v-chip size="small" :color="toneColor(p4StateTone)">{{ p4State }}</v-chip>
+        </v-card>
+      </v-col>
+      <v-col cols="12" sm="6" lg="3">
+        <v-card tag="article" class="summary-tile" variant="flat">
+          <span>H2 firmware</span>
+          <strong>{{ h2Version }}</strong>
+          <small>{{ h2Firmware.buildTimestamp || h2Status?.message || '-' }}</small>
+          <v-chip size="small" :color="toneColor(h2RuntimeTone)">{{ h2Reachable ? 'online' : 'offline' }}</v-chip>
+        </v-card>
+      </v-col>
+      <v-col cols="12" sm="6" lg="3">
+        <v-card tag="article" class="summary-tile" variant="flat">
+          <span>H2 flasher</span>
+          <strong>{{ h2FlashSupported ? 'Ready' : 'Pending' }}</strong>
+          <small>{{ h2Link?.transport || '-' }}</small>
+          <v-chip size="small" :color="toneColor(h2FlashTone)">{{ h2FlashSupported ? 'ready' : 'pending' }}</v-chip>
+        </v-card>
+      </v-col>
+      <v-col cols="12" sm="6" lg="3">
+        <v-card tag="article" class="summary-tile" variant="flat">
+          <span>Next partition</span>
+          <strong>{{ ota?.next?.label || '-' }}</strong>
+          <small>{{ ota?.next ? formatBytes(ota.next.size) : '-' }}</small>
+          <v-chip size="small" color="secondary">ota</v-chip>
+        </v-card>
+      </v-col>
+    </v-row>
 
-    <div class="firmware-layout">
-      <BaseCard title="P4 Status">
+    <v-row dense align="start">
+      <v-col cols="12" md="6">
+      <v-card class="panel-card" variant="flat">
+        <v-card-item>
+          <v-card-title>P4 Status</v-card-title>
+        </v-card-item>
+        <v-card-text>
         <div class="detail-grid">
           <div>
             <span>Project</span>
@@ -356,19 +366,19 @@ function formatBytesPerSecond(value) {
             <strong>{{ p4State }}</strong>
           </div>
         </div>
-      </BaseCard>
+        </v-card-text>
+      </v-card>
+      </v-col>
 
-      <BaseCard title="P4 Firmware Upload" subtitle="ESP32-P4 application image">
+      <v-col cols="12" md="6">
+      <v-card class="panel-card" variant="flat">
+        <v-card-item>
+          <v-card-title>P4 Firmware Upload</v-card-title>
+          <v-card-subtitle>ESP32-P4 application image</v-card-subtitle>
+        </v-card-item>
+        <v-card-text>
         <form class="firmware-form" @submit.prevent="$emit('upload')">
-          <label class="form-field">
-            <span>App image</span>
-            <input
-              type="file"
-              accept=".bin,application/octet-stream"
-              :disabled="uploading"
-              @change="$emit('fileChange', $event)"
-            />
-          </label>
+          <v-file-input label="App image" accept=".bin,application/octet-stream" :disabled="uploading" hide-details @update:model-value="$emit('fileChange', $event)" />
 
           <div class="selected-file" aria-live="polite">
             <strong>{{ firmwareFile ? firmwareFile.name : 'No file selected' }}</strong>
@@ -376,23 +386,30 @@ function formatBytesPerSecond(value) {
           </div>
 
           <div v-if="uploading || uploadProgress > 0" class="progress-row">
-            <progress :value="uploadProgress" max="100"></progress>
+            <v-progress-linear color="primary" rounded height="12" :model-value="uploadProgress" />
             <span>{{ uploadProgress }}%</span>
           </div>
 
-          <BaseButton variant="primary" type="submit" :disabled="!firmwareFile || uploading" :loading="uploading" block>
-            <template #icon>
+          <v-btn color="primary" variant="flat" type="submit" :disabled="!firmwareFile || uploading" :loading="uploading" block>
+            <template #prepend>
               <Upload :size="17" />
             </template>
             {{ uploading ? 'Uploading' : 'Upload to P4' }}
-          </BaseButton>
+          </v-btn>
 
-          <p v-if="uploadMessage" class="notice notice--success" role="status">{{ uploadMessage }}</p>
-          <ErrorState v-if="uploadError" title="P4 upload failed" :message="uploadError" />
+          <v-alert v-if="uploadMessage" :text="uploadMessage" type="success" role="status" />
+          <v-alert v-if="uploadError" title="P4 upload failed" :text="uploadError" type="error" role="alert" />
         </form>
-      </BaseCard>
+        </v-card-text>
+      </v-card>
+      </v-col>
 
-      <BaseCard title="H2 Status">
+      <v-col cols="12" md="6">
+      <v-card class="panel-card" variant="flat">
+        <v-card-item>
+          <v-card-title>H2 Status</v-card-title>
+        </v-card-item>
+        <v-card-text>
         <div class="detail-grid">
           <div>
             <span>Firmware</span>
@@ -419,13 +436,21 @@ function formatBytesPerSecond(value) {
             <strong>{{ h2FlashBaudLabel }}</strong>
           </div>
         </div>
-      </BaseCard>
+        </v-card-text>
+      </v-card>
+      </v-col>
 
-      <BaseCard title="H2 Firmware Upload" subtitle="ESP32-H2 application image">
+      <v-col cols="12" md="6">
+      <v-card class="panel-card" variant="flat">
+        <v-card-item>
+          <v-card-title>H2 Firmware Upload</v-card-title>
+          <v-card-subtitle>ESP32-H2 application image</v-card-subtitle>
+        </v-card-item>
+        <v-card-text>
         <form class="firmware-form" @submit.prevent="$emit('h2Upload')">
           <div class="mode-status-row">
-            <StatusBadge :label="h2FlashSupported ? 'flasher ready' : 'flasher pending'" :tone="h2FlashTone" />
-            <StatusBadge :label="h2Reachable ? 'H2 online' : 'H2 offline'" :tone="h2RuntimeTone" />
+            <v-chip size="small" :color="toneColor(h2FlashTone)">{{ h2FlashSupported ? 'flasher ready' : 'flasher pending' }}</v-chip>
+            <v-chip size="small" :color="toneColor(h2RuntimeTone)">{{ h2Reachable ? 'H2 online' : 'H2 offline' }}</v-chip>
           </div>
 
           <div class="action-panel action-panel--compact">
@@ -436,23 +461,17 @@ function formatBytesPerSecond(value) {
             </div>
           </div>
 
-          <div class="readiness-grid" aria-label="H2 flash readiness">
-            <div v-for="item in h2FlashReadinessItems" :key="item.label">
+          <v-row dense aria-label="H2 flash readiness">
+            <v-col v-for="item in h2FlashReadinessItems" :key="item.label" cols="12" sm="4">
+            <div class="readiness-item">
               <span>{{ item.label }}</span>
               <strong>{{ item.value }}</strong>
-              <StatusBadge :label="item.tone === 'success' ? 'ready' : item.tone" :tone="item.tone" />
+              <v-chip size="small" :color="toneColor(item.tone)">{{ item.tone === 'success' ? 'ready' : item.tone }}</v-chip>
             </div>
-          </div>
+            </v-col>
+          </v-row>
 
-          <label class="form-field">
-            <span>H2 app image</span>
-            <input
-              type="file"
-              accept=".bin,application/octet-stream"
-              :disabled="h2Uploading"
-              @change="$emit('h2FileChange', $event)"
-            />
-          </label>
+          <v-file-input label="H2 app image" accept=".bin,application/octet-stream" :disabled="h2Uploading" hide-details @update:model-value="$emit('h2FileChange', $event)" />
 
           <div class="selected-file" aria-live="polite">
             <strong>{{ h2FirmwareFile ? h2FirmwareFile.name : 'No file selected' }}</strong>
@@ -460,7 +479,7 @@ function formatBytesPerSecond(value) {
           </div>
 
           <div v-if="h2Uploading || h2UploadProgress > 0" class="progress-row">
-            <progress :value="h2UploadProgress" max="100"></progress>
+            <v-progress-linear color="primary" rounded height="12" :model-value="h2UploadProgress" />
             <span>{{ h2UploadProgress }}%</span>
           </div>
 
@@ -471,28 +490,36 @@ function formatBytesPerSecond(value) {
             </div>
           </div>
 
-          <BaseButton
-            variant="primary"
+          <v-btn
+            color="primary"
+            variant="flat"
             type="submit"
             :disabled="!canUploadH2Firmware"
             :loading="h2Uploading"
             :title="h2FlashBlocker || undefined"
             block
           >
-            <template #icon>
+            <template #prepend>
               <Upload :size="17" />
             </template>
             {{ h2Uploading ? 'Uploading' : 'Flash H2' }}
-          </BaseButton>
+          </v-btn>
 
-          <p v-if="h2UploadMessage" class="notice notice--success" role="status">{{ h2UploadMessage }}</p>
-          <ErrorState v-if="h2UploadError" title="H2 flash failed" :message="h2UploadError" />
+          <v-alert v-if="h2UploadMessage" :text="h2UploadMessage" type="success" role="status" />
+          <v-alert v-if="h2UploadError" title="H2 flash failed" :text="h2UploadError" type="error" role="alert" />
         </form>
-      </BaseCard>
-    </div>
+        </v-card-text>
+      </v-card>
+      </v-col>
+    </v-row>
 
-    <BaseCard v-if="debugMode" title="Raw OTA Status">
-      <JsonBlock :value="ota" empty-text="No OTA status" />
-    </BaseCard>
+    <v-card v-if="debugMode" class="panel-card" variant="flat">
+      <v-card-item>
+        <v-card-title>Raw OTA Status</v-card-title>
+      </v-card-item>
+      <v-card-text>
+        <JsonBlock :value="ota" empty-text="No OTA status" />
+      </v-card-text>
+    </v-card>
   </div>
 </template>
