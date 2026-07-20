@@ -894,7 +894,7 @@ async function uploadFirmware() {
 
 async function saveConfig(payload) {
   if (configSaving.value) {
-    return
+    return false
   }
 
   configSaveError.value = ''
@@ -916,10 +916,26 @@ async function saveConfig(payload) {
     if (activePage.value === 'devices') {
       await fetchDeviceStates()
     }
+    return true
   } catch (err) {
     configSaveError.value = err instanceof Error ? err.message : String(err)
+    return false
   } finally {
     configSaving.value = false
+  }
+}
+
+async function saveAndTestHa(payload) {
+  const saved = await saveConfig(payload)
+  if (saved) {
+    await testHaConnection()
+  }
+}
+
+async function finishSetup() {
+  const saved = await saveConfig({ setupCompleted: true })
+  if (saved) {
+    setActivePage('mappings')
   }
 }
 
@@ -1749,6 +1765,7 @@ onBeforeUnmount(() => {
       :config="config"
       :h2-link="h2Link"
       :h2-status="h2Status"
+      :ui-mode="uiMode"
       :saving="configSaving"
       :save-error="configSaveError"
       :backup-loading="configBackupLoading"
@@ -1758,11 +1775,14 @@ onBeforeUnmount(() => {
       :ha-connect-testing="haConnectTesting"
       :ha-connect-error="haConnectError"
       :ha-connect-result="haConnectResult"
+      :h2-status-loading="h2StatusLoading"
+      :h2-status-error="h2StatusError"
       @navigate="requestPageNavigation"
-      @save="saveConfig"
+      @save-and-test="saveAndTestHa"
+      @finish-setup="finishSetup"
       @backup="downloadConfigBackup"
       @restore="restoreConfigBackup"
-      @test-ha="testHaConnection"
+      @refresh-h2-status="fetchH2Status"
     />
 
     <MappingsPage

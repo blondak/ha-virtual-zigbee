@@ -23,6 +23,7 @@ const apiPayloads = {
     config: {
       setupCompleted: true,
       ha: {
+        url: 'https://homeassistant.local:8123',
         tokenConfigured: true,
       },
       mappings: [
@@ -63,6 +64,16 @@ const apiPayloads = {
         active: false,
         networks: [],
       },
+    },
+  },
+  '/api/ha/connect-test': {
+    connected: true,
+    status: 200,
+    message: 'Home Assistant connection verified.',
+    request: {
+      url: 'https://homeassistant.local:8123/api/',
+      connectHost: 'homeassistant.local',
+      connectPort: 8123,
     },
   },
   '/api/network': {
@@ -378,13 +389,17 @@ test('authentication screen uses the detected locale', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Přihlášení' })).toBeVisible()
 })
 
-test('setup page renders readiness cards', async ({ page }) => {
+test('setup page renders the guided installation workflow', async ({ page }, testInfo) => {
   await page.goto('/#setup')
 
   await expect(page.getByRole('heading', { name: 'Setup' })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Setup readiness' })).toBeVisible()
-  await expect(page.locator('.setup-dashboard-grid .dashboard-summary-card')).toHaveCount(5)
-  await expect(page.locator('.panel-card .v-card-title').filter({ hasText: 'Home Assistant' })).toBeVisible()
+  await expect(page.locator('.v-stepper-item')).toHaveCount(4)
+  await expect(page.getByRole('heading', { name: 'Connect Home Assistant' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Save and test' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Continue' })).toBeDisabled()
+  if (testInfo.project.name.includes('mobile')) {
+    await expect(page.locator('.v-stepper')).toHaveClass(/v-stepper--mobile/)
+  }
 })
 
 test('bridge status cards stay consistent across pages', async ({ page }) => {
@@ -394,17 +409,15 @@ test('bridge status cards stay consistent across pages', async ({ page }) => {
     'Zigbee: connected',
   ]
 
-  for (const route of ['overview', 'setup', 'devices']) {
+  for (const route of ['overview', 'devices']) {
     await page.goto(`/#${route}`)
     for (const status of sharedStatuses) {
       await expect(page.getByRole('article', { name: status })).toBeVisible()
     }
   }
 
-  for (const route of ['overview', 'setup']) {
-    await page.goto(`/#${route}`)
-    await expect(page.getByRole('article', { name: 'P4 host: Online' })).toBeVisible()
-  }
+  await page.goto('/#overview')
+  await expect(page.getByRole('article', { name: 'P4 host: Online' })).toBeVisible()
 })
 
 test('setup advanced connection can expand and toggle hostname checkbox', async ({ page }) => {
@@ -412,24 +425,125 @@ test('setup advanced connection can expand and toggle hostname checkbox', async 
 
   await page.getByRole('button', { name: 'Advanced connection' }).click()
   const checkbox = page.getByRole('checkbox', { name: 'Skip hostname check' })
-  const visualBox = page.locator('.setup-checkbox .v-selection-control__input')
+  const visualIcon = page.locator('.v-checkbox .v-selection-control__input svg')
 
   await expect(checkbox).toBeVisible()
-  await expect(visualBox).toBeVisible()
+  await expect(visualIcon).toBeVisible()
   await expect(checkbox).not.toBeChecked()
-  const uncheckedColor = await visualBox.evaluate((element) => getComputedStyle(element, '::after').backgroundColor)
+  const uncheckedIcon = await visualIcon.evaluate((element) => element.innerHTML)
   await checkbox.check()
   await expect(checkbox).toBeChecked()
-  const checkedColor = await visualBox.evaluate((element) => getComputedStyle(element, '::after').backgroundColor)
-  expect(checkedColor).not.toBe(uncheckedColor)
+  const checkedIcon = await visualIcon.evaluate((element) => element.innerHTML)
+  expect(checkedIcon).not.toBe(uncheckedIcon)
 })
 
 test('setup backup file input has visible prepend affordance', async ({ page }) => {
   await page.goto('/#setup')
 
-  await expect(page.locator('.setup-file-input .v-field__prepend-inner svg')).toBeVisible()
-  await expect(page.locator('.setup-file-input input[type="file"]')).toBeAttached()
-  await expect(page.getByRole('button', { name: 'Backup file prepended action' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Additional setup options' }).click()
+  await expect(page.locator('.v-file-input .v-input__prepend .v-icon svg')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Backup file', exact: true })).toBeAttached()
+})
+
+test('setup completes only after all guided checks pass', async ({ page }) => {
+  let setupCompleted = false
+  await page.route('**/api/config', async (route) => {
+    if (route.request().method() === 'PUT') {
+      const request = route.request().postDataJSON()
+      setupCompleted = setupCompleted || request.setupCompleted === true
+    }
+
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ...apiPayloads['/api/config'],
+        setupRequired: !setupCompleted,
+        config: {
+          ...apiPayloads['/api/config'].config,
+          setupCompleted,
+        },
+      }),
+    })
+  })
+
+  await page.goto('/#setup')
+  await page.getByRole('button', { name: 'Save and test' }).click()
+  await expect(page.getByText('Home Assistant connection verified', { exact: true })).toBeVisible()
+  await page.getByRole('region', { name: 'Connect Home Assistant' }).getByRole('button', { name: 'Continue' }).click()
+
+  await expect(page.getByRole('heading', { name: 'Check H2 radio' })).toBeVisible()
+  await page.getByRole('region', { name: 'Check H2 radio' }).getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'Check Zigbee' })).toBeVisible()
+  await page.getByRole('region', { name: 'Check Zigbee' }).getByRole('button', { name: 'Continue' }).click()
+
+  await expect(page.getByRole('heading', { name: 'Review installation' })).toBeVisible()
+  await page.getByRole('button', { name: 'Complete setup' }).click()
+  await expect(page).toHaveURL(/#mappings$/)
+  await expect(page.getByRole('heading', { name: 'Mappings' })).toBeVisible()
+  expect(setupCompleted).toBe(true)
+})
+
+test('skipping a guided check leaves setup incomplete', async ({ page }) => {
+  const configWrites = []
+  await page.route('**/api/config', async (route) => {
+    if (route.request().method() === 'PUT') {
+      configWrites.push(route.request().postDataJSON())
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ...apiPayloads['/api/config'],
+        setupRequired: true,
+        config: {
+          ...apiPayloads['/api/config'].config,
+          setupCompleted: false,
+        },
+      }),
+    })
+  })
+
+  await page.goto('/#setup')
+  await page.getByRole('button', { name: 'Save and test' }).click()
+  await expect(page.getByText('Home Assistant connection verified', { exact: true })).toBeVisible()
+  await page.getByRole('region', { name: 'Connect Home Assistant' }).getByRole('button', { name: 'Continue' }).click()
+  await page.getByRole('region', { name: 'Check H2 radio' }).getByRole('button', { name: 'Skip for now' }).click()
+  await page.getByRole('region', { name: 'Check Zigbee' }).getByRole('button', { name: 'Continue' }).click()
+
+  await expect(page.getByText('Setup will remain incomplete', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Continue to mappings' }).click()
+  await expect(page).toHaveURL(/#mappings$/)
+  expect(configWrites.some((payload) => payload.setupCompleted === true)).toBe(false)
+})
+
+test('advanced mode exposes a confirmed upgrade fallback', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('zigbee-mirror-ui-mode', 'advanced')
+  })
+  await page.route('**/api/config', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ...apiPayloads['/api/config'],
+        setupRequired: true,
+        config: {
+          ...apiPayloads['/api/config'].config,
+          setupCompleted: false,
+        },
+      }),
+    })
+  })
+
+  await page.goto('/#setup')
+  await page.getByRole('button', { name: 'Additional setup options' }).click()
+  await page.getByRole('button', { name: 'Mark setup as complete' }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'Mark setup as complete?' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByText('This bypasses the H2 and Zigbee checks.')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Mark setup as complete' })).toBeVisible()
 })
 
 test('devices page uses dashboard-style state cards', async ({ page }) => {
