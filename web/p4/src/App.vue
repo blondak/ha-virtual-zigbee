@@ -1801,7 +1801,7 @@ onBeforeUnmount(() => {
       v-else-if="currentPage.id === 'network'"
       :network-config="networkConfig"
       :network-status="networkStatus"
-      :loading="networkConfigLoading || networkStatusLoading"
+      :loading="loading || networkConfigLoading || networkStatusLoading"
       :saving="networkConfigSaving"
       :restarting="p4Restarting"
       :save-error="networkConfigSaveError"

@@ -310,6 +310,7 @@ test('mappings load Home Assistant entities and prefill a new endpoint', async (
 
 test('mapping removal remains reversible until mappings are saved', async ({ page }) => {
   await page.goto('/#mappings')
+  await expect(page.getByText('4 Home Assistant entities available')).toBeVisible()
   await page.getByRole('button', { name: /Demo light/ }).click()
   await page.getByRole('button', { name: 'Remove mapping' }).click()
 
@@ -380,6 +381,90 @@ test('successful operations use the shared snackbar', async ({ page }) => {
   await expect(snackbar).toContainText('Network settings saved.')
   await expect(snackbar.getByRole('button', { name: 'Close' })).toBeVisible()
   await expect(page.locator('.v-alert').filter({ hasText: 'Network settings saved.' })).toHaveCount(0)
+})
+
+test('advanced network settings keep the existing static IPv4 payload', async ({ page }) => {
+  let savedPayload = null
+  await page.route('**/api/network', async (route) => {
+    if (route.request().method() === 'PUT') {
+      savedPayload = route.request().postDataJSON()
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          status: apiPayloads['/api/network'].status,
+          config: { ...savedPayload, restartRequired: false },
+        }),
+      })
+      return
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(apiPayloads['/api/network']),
+    })
+  })
+  await page.goto('/#network')
+
+  await expect(page.getByLabel('IPv4 address')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Advanced network settings' }).click()
+  await page.getByLabel('Use static IPv4').check()
+  await page.getByLabel('IPv4 address').fill('192.168.1.42')
+  await page.getByLabel('Netmask').fill('255.255.255.0')
+  await page.getByLabel('Gateway').fill('192.168.1.1')
+  await page.getByLabel('Primary DNS').fill('1.1.1.1')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+
+  await expect.poll(() => savedPayload).toMatchObject({
+    mode: 'static',
+    ipv4: {
+      address: '192.168.1.42',
+      netmask: '255.255.255.0',
+      gateway: '192.168.1.1',
+    },
+    dns: { main: '1.1.1.1' },
+  })
+})
+
+test('network save offers restart now or later when required', async ({ page }) => {
+  let restartRequests = 0
+  await page.route('**/api/network', async (route) => {
+    if (route.request().method() === 'PUT') {
+      const payload = route.request().postDataJSON()
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          status: apiPayloads['/api/network'].status,
+          config: { ...payload, restartRequired: true },
+        }),
+      })
+      return
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(apiPayloads['/api/network']),
+    })
+  })
+  await page.route('**/api/p4/restart', async (route) => {
+    restartRequests += 1
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) })
+  })
+  await page.goto('/#network')
+
+  await page.getByLabel('Hostname').fill('zigbee-mirror-restart')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+
+  const restartDialog = page.getByRole('dialog', { name: 'Restart P4 now?' })
+  await expect(restartDialog).toBeVisible()
+  expect(restartRequests).toBe(0)
+  await restartDialog.getByRole('button', { name: 'Later' }).click()
+  expect(restartRequests).toBe(0)
+
+  await page.locator('#main-content').getByRole('button', { name: 'Restart now' }).click()
+  await restartDialog.getByRole('button', { name: 'Restart now' }).click()
+  await expect.poll(() => restartRequests).toBe(1)
 })
 
 test('locale follows the browser and can be changed persistently', async ({ page }) => {
@@ -542,21 +627,18 @@ test('dashboard runtime details use advanced disclosure', async ({ page }) => {
   await expect(page.getByRole('cell', { name: '0.1.0+playwright' }).first()).toBeVisible()
 })
 
-test('setup advanced connection can expand and toggle hostname checkbox', async ({ page }) => {
+test('setup advanced connection can expand and toggle hostname switch', async ({ page }) => {
   await page.goto('/#setup')
 
   await page.getByRole('button', { name: 'Advanced connection' }).click()
   const checkbox = page.getByRole('checkbox', { name: 'Skip hostname check' })
-  const visualIcon = page.locator('.v-checkbox .v-selection-control__input svg')
+  const switchTrack = page.locator('.v-switch').filter({ has: checkbox }).locator('.v-switch__track')
 
   await expect(checkbox).toBeVisible()
-  await expect(visualIcon).toBeVisible()
+  await expect(switchTrack).toBeVisible()
   await expect(checkbox).not.toBeChecked()
-  const uncheckedIcon = await visualIcon.evaluate((element) => element.innerHTML)
   await checkbox.check()
   await expect(checkbox).toBeChecked()
-  const checkedIcon = await visualIcon.evaluate((element) => element.innerHTML)
-  expect(checkedIcon).not.toBe(uncheckedIcon)
 })
 
 test('firmware configuration backup input has visible prepend affordance', async ({ page }) => {
@@ -738,7 +820,11 @@ test('advanced mode exposes a confirmed upgrade fallback', async ({ page }) => {
     })
   })
 
+  const configLoaded = page.waitForResponse((response) => (
+    new URL(response.url()).pathname === '/api/config' && response.request().method() === 'GET'
+  ))
   await page.goto('/#setup')
+  await configLoaded
   await page.getByRole('button', { name: 'Additional setup options' }).click()
   await page.getByRole('button', { name: 'Mark setup as complete' }).click()
 

@@ -450,7 +450,7 @@ function confirmCompletionFallback() {
                       persistent-hint
                     />
 
-                    <v-checkbox
+                    <v-switch
                       v-if="haTlsMode !== 'insecure' || (haWebSocketTlsMode !== 'inherit' && haWebSocketTlsMode !== 'insecure')"
                       v-model="haSkipCertCommonNameCheck"
                       color="primary"

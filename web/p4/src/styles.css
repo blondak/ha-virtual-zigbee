@@ -83,7 +83,6 @@ dl {
 .sidebar__footer,
 .page-header,
 .page-header__actions,
-.mode-status-row,
 .button-row,
 .stage-list {
   display: flex;
@@ -157,8 +156,7 @@ dl {
   line-height: 1.45;
 }
 
-.page-stack,
-.firmware-form {
+.page-stack {
   display: grid;
   gap: 24px;
 }
@@ -261,7 +259,6 @@ dl {
 
 .panel-card .v-card-actions,
 .button-row,
-.mode-status-row,
 .stage-list {
   flex-wrap: wrap;
 }
@@ -287,29 +284,6 @@ dl {
   padding-inline: 10px;
 }
 
-.mode-options.v-btn-toggle {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  height: auto;
-  gap: 10px;
-}
-
-.mode-options .mode-option.v-btn {
-  min-height: 82px;
-  min-width: 0;
-  padding: 12px;
-  text-transform: none;
-}
-
-.mode-options .mode-option.v-btn .v-btn__content {
-  display: grid;
-  width: 100%;
-  min-width: 0;
-  gap: 5px;
-  justify-items: start;
-  white-space: normal;
-}
-
 .form-section,
 .form-grid {
   display: grid;
@@ -323,11 +297,6 @@ dl {
 
 .form-section legend {
   padding-inline: 6px;
-}
-
-.mode-option span {
-  font-size: 0.85rem;
-  opacity: var(--v-medium-emphasis-opacity);
 }
 
 .json-block,
@@ -407,7 +376,6 @@ dl {
 }
 
 @media (max-width: 620px) {
-  .mode-options,
   .detail-grid,
   .form-grid {
     grid-template-columns: 1fr;

@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { RefreshCw, RotateCcw, Save, Undo2 } from '@lucide/vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges'
@@ -50,6 +51,7 @@ const emit = defineEmits({
   refresh: null,
 })
 
+const { t } = useI18n({ useScope: 'global' })
 const mode = ref('dhcp')
 const hostname = ref('')
 const ipv4Address = ref('')
@@ -58,24 +60,52 @@ const ipv4Gateway = ref('')
 const dnsMain = ref('')
 const dnsBackup = ref('')
 const dnsFallback = ref('')
-
-const modeOptions = [
-  { id: 'dhcp', label: 'DHCP', detail: 'Automatic IPv4 lease' },
-  { id: 'static', label: 'Static IPv4', detail: 'Fixed address' },
-]
+const advancedPanel = ref(null)
+const restartDialogOpen = ref(false)
+const restartPromptPending = ref(false)
 
 const storedConfig = computed(() => props.networkConfig ?? {})
 const restartRequired = computed(() => Boolean(props.networkConfig?.restartRequired))
-const linkUp = computed(() => props.networkStatus?.ethernet?.linkUp)
-const linkLabel = computed(() => (linkUp.value === true ? 'link up' : linkUp.value === false ? 'link down' : 'unknown'))
+const formDisabled = computed(() => props.saving || (props.loading && !props.networkConfig))
+const statusRoot = computed(() => props.networkStatus ?? {})
+const statusIpv4 = computed(() => (typeof statusRoot.value.ipv4 === 'object' ? statusRoot.value.ipv4 : {}))
+const statusDns = computed(() => statusRoot.value.dns ?? {})
+const linkUp = computed(() => statusRoot.value.ethernet?.linkUp ?? statusRoot.value.linkUp)
+const linkLabel = computed(() => {
+  if (linkUp.value === true) return t('network.values.linkUp')
+  if (linkUp.value === false) return t('network.values.linkDown')
+  return t('network.values.unknown')
+})
 const linkTone = computed(() => (linkUp.value === true ? 'success' : 'warning'))
-const modeLabel = computed(() => (storedConfig.value.mode === 'static' ? 'static IPv4' : 'DHCP'))
-const statusModeTone = computed(() => (restartRequired.value ? 'warning' : 'neutral'))
+const modeLabel = computed(() => (
+  storedConfig.value.mode === 'static' ? t('network.values.staticIpv4') : t('network.values.dhcp')
+))
+const runtimeIpv4Address = computed(() => (
+  typeof statusRoot.value.ipv4 === 'string' ? statusRoot.value.ipv4 : statusIpv4.value.address
+))
+const runtimeHostname = computed(() => statusRoot.value.interface?.hostname ?? statusRoot.value.hostname)
+const runtimeGateway = computed(() => statusIpv4.value.gateway)
+const runtimeMac = computed(() => statusRoot.value.ethernet?.mac ?? statusRoot.value.mac)
+const staticIpv4Enabled = computed({
+  get: () => mode.value === 'static',
+  set: (enabled) => {
+    mode.value = enabled ? 'static' : 'dhcp'
+  },
+})
 
 watch(
   () => props.networkConfig,
   resetNetworkState,
   { immediate: true },
+)
+
+watch(
+  () => props.saving,
+  (saving, wasSaving) => {
+    if (!wasSaving || saving || !restartPromptPending.value) return
+    restartPromptPending.value = false
+    if (!props.saveError && restartRequired.value) restartDialogOpen.value = true
+  },
 )
 
 function resetNetworkState(value = props.networkConfig) {
@@ -90,6 +120,7 @@ function resetNetworkState(value = props.networkConfig) {
   dnsMain.value = dns.main ?? ''
   dnsBackup.value = dns.backup ?? ''
   dnsFallback.value = dns.fallback ?? ''
+  advancedPanel.value = mode.value === 'static' || dnsMain.value || dnsBackup.value || dnsFallback.value ? 'advanced' : null
 }
 
 function normalize(value) {
@@ -132,51 +163,44 @@ function comparableConfig(value) {
 }
 
 function isValidIpv4(value) {
-  if (value === '0.0.0.0') {
-    return false
-  }
+  if (value === '0.0.0.0') return false
   const parts = value.split('.')
   return parts.length === 4 && parts.every((part) => {
-    if (!/^\d{1,3}$/.test(part)) {
-      return false
-    }
+    if (!/^\d{1,3}$/.test(part)) return false
     const number = Number(part)
     return number >= 0 && number <= 255
   })
 }
 
-function optionalIpv4Error(value, label) {
+function ipv4Error(value, labelKey, required = false) {
   const normalized = normalize(value)
-  return normalized && !isValidIpv4(normalized) ? `${label} must be a valid IPv4 address.` : ''
+  if (!normalized) return required ? t('network.validation.required', { field: t(labelKey) }) : ''
+  return isValidIpv4(normalized) ? '' : t('network.validation.ipv4', { field: t(labelKey) })
 }
 
-const localValidation = computed(() => {
-  const normalizedHostname = normalize(hostname.value)
-  if (normalizedHostname && !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,30}[A-Za-z0-9])?$/.test(normalizedHostname)) {
-    return 'Hostname must be 32 characters or less and contain only letters, digits, or hyphen.'
-  }
-
-  if (mode.value === 'static') {
-    if (!normalize(ipv4Address.value) || !normalize(ipv4Netmask.value) || !normalize(ipv4Gateway.value)) {
-      return 'Static IPv4 requires address, netmask, and gateway.'
-    }
-    for (const [value, label] of [
-      [ipv4Address.value, 'IPv4 address'],
-      [ipv4Netmask.value, 'Netmask'],
-      [ipv4Gateway.value, 'Gateway'],
-    ]) {
-      if (!isValidIpv4(normalize(value))) {
-        return `${label} must be a valid IPv4 address.`
-      }
-    }
-  }
-
-  return optionalIpv4Error(dnsMain.value, 'DNS main') ||
-    optionalIpv4Error(dnsBackup.value, 'DNS backup') ||
-    optionalIpv4Error(dnsFallback.value, 'DNS fallback')
+const hostnameError = computed(() => {
+  const value = normalize(hostname.value)
+  return value && !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,30}[A-Za-z0-9])?$/.test(value)
+    ? t('network.validation.hostname')
+    : ''
 })
-
+const ipv4AddressError = computed(() => mode.value === 'static' ? ipv4Error(ipv4Address.value, 'network.fields.ipv4Address', true) : '')
+const ipv4NetmaskError = computed(() => mode.value === 'static' ? ipv4Error(ipv4Netmask.value, 'network.fields.netmask', true) : '')
+const ipv4GatewayError = computed(() => mode.value === 'static' ? ipv4Error(ipv4Gateway.value, 'network.fields.gateway', true) : '')
+const dnsMainError = computed(() => ipv4Error(dnsMain.value, 'network.fields.dnsMain'))
+const dnsBackupError = computed(() => ipv4Error(dnsBackup.value, 'network.fields.dnsBackup'))
+const dnsFallbackError = computed(() => ipv4Error(dnsFallback.value, 'network.fields.dnsFallback'))
+const localValidation = computed(() => (
+  hostnameError.value ||
+  ipv4AddressError.value ||
+  ipv4NetmaskError.value ||
+  ipv4GatewayError.value ||
+  dnsMainError.value ||
+  dnsBackupError.value ||
+  dnsFallbackError.value
+))
 const dirty = computed(() => comparableConfig(payloadFromState()) !== comparableConfig(storedConfig.value))
+
 const { discardChanges } = useUnsavedChanges({
   id: 'network',
   label: 'Network',
@@ -185,161 +209,161 @@ const { discardChanges } = useUnsavedChanges({
 })
 
 function saveNetworkConfig() {
-  if (localValidation.value) {
-    return
-  }
+  if (localValidation.value) return
+  restartPromptPending.value = true
   emit('save', payloadFromState())
 }
 
+function openRestartDialog() {
+  restartDialogOpen.value = true
+}
+
+function restartNow() {
+  restartDialogOpen.value = false
+  emit('restart')
+}
+
 function displayValue(value) {
-  return value || 'not reported'
+  return value || t('network.values.notReported')
 }
 </script>
 
 <template>
   <div class="page-stack">
-    <PageHeader title="Network" subtitle="Ethernet address and resolver settings">
+    <PageHeader :title="t('network.title')" :subtitle="t('network.subtitle')">
       <template #actions>
         <v-btn variant="outlined" size="small" :disabled="loading" :loading="loading" @click="$emit('refresh')">
-          <template #prepend>
-            <RefreshCw :size="16" :class="{ 'is-spinning': loading }" />
-          </template>
-          Refresh
+          <template #prepend><RefreshCw :size="16" :class="{ 'is-spinning': loading }" /></template>
+          {{ t('network.actions.refresh') }}
         </v-btn>
       </template>
     </PageHeader>
 
-    <v-row dense align="start">
-      <v-col cols="12" md="6">
-      <v-card class="panel-card">
-        <v-card-item>
-          <v-card-title>Runtime</v-card-title>
-        </v-card-item>
-        <v-card-text>
-        <div class="mode-status-row">
-          <v-chip size="small" :color="toneColor(linkTone)">{{ linkLabel }}</v-chip>
-          <v-chip size="small" :color="toneColor(statusModeTone)">{{ modeLabel }}</v-chip>
-          <v-chip v-if="restartRequired" size="small" color="warning">restart required</v-chip>
-        </div>
-        <div class="detail-grid">
-          <div>
-            <span>Hostname</span>
-            <strong>{{ displayValue(networkStatus?.interface?.hostname) }}</strong>
-          </div>
-          <div>
-            <span>IPv4</span>
-            <strong>{{ displayValue(networkStatus?.ipv4?.address) }}</strong>
-          </div>
-          <div>
-            <span>Gateway</span>
-            <strong>{{ displayValue(networkStatus?.ipv4?.gateway) }}</strong>
-          </div>
-          <div>
-            <span>Netmask</span>
-            <strong>{{ displayValue(networkStatus?.ipv4?.netmask) }}</strong>
-          </div>
-          <div>
-            <span>DNS main</span>
-            <strong>{{ displayValue(networkStatus?.dns?.main) }}</strong>
-          </div>
-          <div>
-            <span>DNS backup</span>
-            <strong>{{ displayValue(networkStatus?.dns?.backup) }}</strong>
-          </div>
-          <div>
-            <span>DNS fallback</span>
-            <strong>{{ displayValue(networkStatus?.dns?.fallback) }}</strong>
-          </div>
-        </div>
-        <v-alert v-if="networkStatusError" title="Network status failed" :text="networkStatusError" type="error" role="alert" />
-        </v-card-text>
-      </v-card>
+    <v-row align="start">
+      <v-col cols="12" lg="4">
+        <v-card>
+          <v-card-item><v-card-title>{{ t('network.status.title') }}</v-card-title></v-card-item>
+          <v-skeleton-loader v-if="loading && !networkStatus" type="list-item-two-line@4" />
+          <template v-else>
+            <v-list lines="two" density="comfortable">
+              <v-list-item :title="t('network.status.ethernet')" :subtitle="displayValue(runtimeMac)">
+                <template #append><v-chip size="small" :color="toneColor(linkTone)" variant="tonal">{{ linkLabel }}</v-chip></template>
+              </v-list-item>
+              <v-list-item :title="displayValue(runtimeIpv4Address)" :subtitle="modeLabel" />
+              <v-list-item :title="displayValue(runtimeHostname)" :subtitle="t('network.fields.hostname')" />
+              <v-list-item :title="displayValue(runtimeGateway)" :subtitle="t('network.fields.gateway')" />
+            </v-list>
+            <div class="pa-4 pt-0">
+              <v-alert v-if="restartRequired" type="warning" variant="tonal" :text="t('network.status.restartPending')">
+                <template #append>
+                  <v-btn variant="text" :disabled="restarting" :loading="restarting" @click="openRestartDialog">
+                    {{ t('network.actions.restartNow') }}
+                  </v-btn>
+                </template>
+              </v-alert>
+              <v-alert v-if="networkStatusError" class="mt-4" :title="t('network.errors.status')" :text="networkStatusError" type="error" variant="tonal" role="alert" />
+              <v-alert v-if="restartError" class="mt-4" :title="t('network.errors.restart')" :text="restartError" type="error" variant="tonal" role="alert" />
+            </div>
+          </template>
+        </v-card>
       </v-col>
 
-      <v-col cols="12" md="6">
-      <v-card class="panel-card">
-        <v-card-item>
-          <v-card-title>Settings</v-card-title>
-        </v-card-item>
-        <v-card-text>
-        <form class="firmware-form" @submit.prevent="saveNetworkConfig">
-          <v-text-field
-            v-model="hostname"
-            label="Hostname"
-            maxlength="32"
-            placeholder="zigbee-mirror"
-            :disabled="saving"
-            hide-details
-          />
+      <v-col cols="12" lg="8">
+        <v-card>
+          <v-card-item>
+            <v-card-title>{{ t('network.settings.title') }}</v-card-title>
+            <v-card-subtitle>{{ t('network.settings.subtitle') }}</v-card-subtitle>
+          </v-card-item>
+          <v-card-text>
+            <v-form class="d-flex flex-column ga-4" @submit.prevent="saveNetworkConfig">
+              <v-text-field
+                v-model="hostname"
+                :label="t('network.fields.hostname')"
+                :hint="t('network.hints.hostname')"
+                :error-messages="hostnameError"
+                maxlength="32"
+                placeholder="zigbee-mirror"
+                :disabled="formDisabled"
+                persistent-hint
+              />
 
-          <v-btn-toggle v-model="mode" class="mode-options" mandatory divided aria-label="IPv4 mode">
-            <v-btn
-              v-for="option in modeOptions"
-              :key="option.id"
-              class="mode-option"
-              :value="option.id"
-              :disabled="saving"
-              :aria-pressed="mode === option.id ? 'true' : 'false'"
-            >
-              <strong>{{ option.label }}</strong>
-              <span>{{ option.detail }}</span>
-            </v-btn>
-          </v-btn-toggle>
+              <v-alert type="info" variant="tonal" :text="t('network.settings.dhcpPrimary')" />
 
-          <v-row v-if="mode === 'static'" dense>
-            <v-col cols="12" sm="4">
-              <v-text-field v-model="ipv4Address" label="IPv4 address" inputmode="numeric" maxlength="15" placeholder="192.168.1.42" :disabled="saving" hide-details />
-            </v-col>
-            <v-col cols="12" sm="4">
-              <v-text-field v-model="ipv4Netmask" label="Netmask" inputmode="numeric" maxlength="15" placeholder="255.255.255.0" :disabled="saving" hide-details />
-            </v-col>
-            <v-col cols="12" sm="4">
-              <v-text-field v-model="ipv4Gateway" label="Gateway" inputmode="numeric" maxlength="15" placeholder="192.168.1.1" :disabled="saving" hide-details />
-            </v-col>
-          </v-row>
+              <v-expansion-panels v-model="advancedPanel" variant="accordion">
+                <v-expansion-panel value="advanced">
+                  <v-expansion-panel-title>{{ t('network.advanced.title') }}</v-expansion-panel-title>
+                  <v-expansion-panel-text>
+                    <v-switch
+                      v-model="staticIpv4Enabled"
+                      color="primary"
+                      :label="t('network.fields.useStaticIpv4')"
+                      :hint="t('network.hints.staticIpv4')"
+                      :disabled="formDisabled"
+                      persistent-hint
+                    />
 
-          <v-row dense>
-            <v-col cols="12" sm="4">
-              <v-text-field v-model="dnsMain" label="DNS main" inputmode="numeric" maxlength="15" placeholder="192.168.1.1" :disabled="saving" hide-details />
-            </v-col>
-            <v-col cols="12" sm="4">
-              <v-text-field v-model="dnsBackup" label="DNS backup" inputmode="numeric" maxlength="15" placeholder="1.1.1.1" :disabled="saving" hide-details />
-            </v-col>
-            <v-col cols="12" sm="4">
-              <v-text-field v-model="dnsFallback" label="DNS fallback" inputmode="numeric" maxlength="15" placeholder="8.8.8.8" :disabled="saving" hide-details />
-            </v-col>
-          </v-row>
+                    <v-row v-if="staticIpv4Enabled" class="mt-1">
+                      <v-col cols="12" md="4">
+                        <v-text-field v-model="ipv4Address" :label="t('network.fields.ipv4Address')" :error-messages="ipv4AddressError" inputmode="numeric" maxlength="15" placeholder="192.168.1.42" :disabled="formDisabled" />
+                      </v-col>
+                      <v-col cols="12" md="4">
+                        <v-text-field v-model="ipv4Netmask" :label="t('network.fields.netmask')" :error-messages="ipv4NetmaskError" inputmode="numeric" maxlength="15" placeholder="255.255.255.0" :disabled="formDisabled" />
+                      </v-col>
+                      <v-col cols="12" md="4">
+                        <v-text-field v-model="ipv4Gateway" :label="t('network.fields.gateway')" :error-messages="ipv4GatewayError" inputmode="numeric" maxlength="15" placeholder="192.168.1.1" :disabled="formDisabled" />
+                      </v-col>
+                    </v-row>
 
-          <v-alert v-if="restartRequired" text="Restart P4 to apply saved network settings." type="warning" />
-          <v-alert v-if="localValidation" :text="localValidation" type="warning" />
-          <v-alert v-if="networkConfigError" title="Network configuration failed" :text="networkConfigError" type="error" role="alert" />
-          <v-alert v-if="saveError" title="Network save failed" :text="saveError" type="error" role="alert" />
-          <v-alert v-if="restartError" title="P4 restart failed" :text="restartError" type="error" role="alert" />
+                    <v-divider class="my-5" />
+                    <h3 class="text-subtitle-1 font-weight-medium mb-1">{{ t('network.advanced.dnsTitle') }}</h3>
+                    <p class="text-body-2 text-medium-emphasis mb-4">{{ t('network.hints.dns') }}</p>
+                    <v-row>
+                      <v-col cols="12" md="4">
+                        <v-text-field v-model="dnsMain" :label="t('network.fields.dnsMain')" :error-messages="dnsMainError" inputmode="numeric" maxlength="15" placeholder="192.168.1.1" :disabled="formDisabled" />
+                      </v-col>
+                      <v-col cols="12" md="4">
+                        <v-text-field v-model="dnsBackup" :label="t('network.fields.dnsBackup')" :error-messages="dnsBackupError" inputmode="numeric" maxlength="15" placeholder="1.1.1.1" :disabled="formDisabled" />
+                      </v-col>
+                      <v-col cols="12" md="4">
+                        <v-text-field v-model="dnsFallback" :label="t('network.fields.dnsFallback')" :error-messages="dnsFallbackError" inputmode="numeric" maxlength="15" placeholder="8.8.8.8" :disabled="formDisabled" />
+                      </v-col>
+                    </v-row>
+                  </v-expansion-panel-text>
+                </v-expansion-panel>
+              </v-expansion-panels>
 
-          <div class="button-row">
-            <v-btn color="primary" variant="flat" type="submit" :disabled="saving || !dirty || Boolean(localValidation)" :loading="saving">
-              <template #prepend>
-                <Save :size="17" />
-              </template>
-              Save
-            </v-btn>
-            <v-btn variant="text" :disabled="saving || !dirty" @click="discardChanges">
-              <template #prepend>
-                <Undo2 :size="17" />
-              </template>
-              Discard
-            </v-btn>
-            <v-btn variant="outlined" :disabled="restarting || !restartRequired" :loading="restarting" @click="$emit('restart')">
-              <template #prepend>
-                <RotateCcw :size="17" />
-              </template>
-              Restart P4
-            </v-btn>
-          </div>
-        </form>
-        </v-card-text>
-      </v-card>
+              <v-alert v-if="networkConfigError" :title="t('network.errors.configuration')" :text="networkConfigError" type="error" variant="tonal" role="alert" />
+              <v-alert v-if="saveError" :title="t('network.errors.save')" :text="saveError" type="error" variant="tonal" role="alert" />
+
+              <div class="d-flex flex-wrap justify-end ga-2">
+                <v-btn variant="text" :disabled="formDisabled || !dirty" @click="discardChanges">
+                  <template #prepend><Undo2 :size="17" /></template>
+                  {{ t('network.actions.discard') }}
+                </v-btn>
+                <v-btn color="primary" variant="flat" type="submit" :disabled="formDisabled || !dirty || Boolean(localValidation)" :loading="saving">
+                  <template #prepend><Save :size="17" /></template>
+                  {{ t('network.actions.save') }}
+                </v-btn>
+              </div>
+            </v-form>
+          </v-card-text>
+        </v-card>
       </v-col>
     </v-row>
+
+    <v-dialog v-model="restartDialogOpen" max-width="540" aria-labelledby="network-restart-dialog-title">
+      <v-card>
+        <v-card-title id="network-restart-dialog-title">{{ t('network.restartDialog.title') }}</v-card-title>
+        <v-card-text>{{ t('network.restartDialog.text') }}</v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="restartDialogOpen = false">{{ t('network.actions.later') }}</v-btn>
+          <v-btn color="primary" variant="flat" :loading="restarting" :disabled="restarting" @click="restartNow">
+            <template #prepend><RotateCcw :size="17" /></template>
+            {{ t('network.actions.restartNow') }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
   </div>
 </template>
