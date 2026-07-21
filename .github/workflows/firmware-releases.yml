@@ -229,7 +229,7 @@ jobs:
             fi
           fi
           touch pages/.nojekyll
-          printf '<!doctype html><meta charset="utf-8"><title>Zigbee Mirror updates</title><h1>Zigbee Mirror update channels</h1>\n' > pages/index.html
+          cp .github/pages/index.html pages/index.html
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
