@@ -921,7 +921,10 @@ test('advanced mode exposes a confirmed upgrade fallback', async ({ page }) => {
   await page.goto('/#setup')
   await configLoaded
   await page.getByRole('button', { name: 'Additional setup options' }).click()
-  await page.getByRole('button', { name: 'Mark setup as complete' }).click()
+  const fallbackButton = page.getByRole('button', { name: 'Mark setup as complete', exact: true })
+  await expect(fallbackButton).toBeVisible()
+  await expect(fallbackButton).toBeEnabled()
+  await fallbackButton.click()
 
   const dialog = page.getByRole('dialog', { name: 'Mark setup as complete?' })
   await expect(dialog).toBeVisible()
