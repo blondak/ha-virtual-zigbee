@@ -9,6 +9,7 @@
 #include "zigbee_mirror/ha_ws_messages.h"
 #include "zigbee_mirror/mapping.h"
 #include "zigbee_mirror/ota_protocol.h"
+#include "zigbee_mirror/update_manifest.h"
 #include "zigbee_mirror/uart_frame.h"
 #include "zigbee_mirror/zigbee_endpoint_plan.h"
 
@@ -573,6 +574,43 @@ void test_zigbee_endpoint_plans()
            "generic sensor endpoint plan is rejected until kind is known");
 }
 
+void test_update_manifests()
+{
+    using namespace zigbee_mirror;
+
+    const std::string payload =
+        "{\"schemaVersion\":1,\"channel\":\"beta\","
+        "\"bundleVersion\":\"0.4.0-beta.142+g7ac38f1\","
+        "\"commit\":\"7ac38f1\",\"publishedAt\":\"2026-07-21T08:00:00Z\","
+        "\"protocolVersion\":1,\"releaseNotes\":\"Automated beta build\","
+        "\"p4\":{\"version\":\"0.4.0-beta.142+g7ac38f1\","
+        "\"url\":\"https://github.com/example/releases/download/beta/firmware.p4.bin\","
+        "\"size\":1234,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},"
+        "\"h2\":{\"version\":\"0.4.0-beta.142+g7ac38f1\","
+        "\"url\":\"https://github.com/example/releases/download/beta/firmware.h2.bin\","
+        "\"size\":567,\"sha256\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\"}}";
+
+    UpdateManifest manifest;
+    std::string error;
+    expect(parse_update_manifest_payload(payload, UpdateChannel::Beta, &manifest, &error),
+           "beta update manifest parses");
+    expect(manifest.bundle_version == "0.4.0-beta.142+g7ac38f1" &&
+               manifest.p4.size == 1234 &&
+               manifest.h2.sha256 == "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+           "update manifest fields are normalized");
+    expect(!parse_update_manifest_payload(payload, UpdateChannel::Stable, &manifest, &error),
+           "beta manifest is rejected by stable channel");
+
+    expect(compare_firmware_versions("0.4.0", "0.4.0-beta.142+g7ac38f1") > 0,
+           "stable release sorts after prerelease");
+    expect(compare_firmware_versions("0.4.0-beta.143", "0.4.0-beta.142") > 0,
+           "numeric beta build versions sort numerically");
+    expect(compare_firmware_versions("0.10.0", "0.9.9") > 0,
+           "semantic core versions sort numerically");
+    expect(!update_version_is_newer("0.4.0+other-build", "0.4.0+current-build"),
+           "build metadata does not create a newer version");
+}
+
 } // namespace
 
 int main()
@@ -588,6 +626,7 @@ int main()
     test_ha_websocket_message_generation();
     test_ha_rest_state_parsing();
     test_zigbee_endpoint_plans();
+    test_update_manifests();
 
     if (failures != 0) {
         std::cerr << failures << " test(s) failed\n";

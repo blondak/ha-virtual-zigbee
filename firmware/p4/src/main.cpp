@@ -40,6 +40,8 @@
 #include "esp_timer.h"
 #include "esp_websocket_client.h"
 #include "mbedtls/md.h"
+#include "mbedtls/base64.h"
+#include "mbedtls/pk.h"
 #include "mbedtls/pkcs5.h"
 #include "mbedtls/sha256.h"
 #include "nvs.h"
@@ -54,6 +56,7 @@
 #include "zigbee_mirror/ha_ws_messages.h"
 #include "zigbee_mirror/mapping.h"
 #include "zigbee_mirror/ota_protocol.h"
+#include "zigbee_mirror/update_manifest.h"
 #include "zigbee_mirror/uart_frame.h"
 
 #ifndef ZM_WEB_LOG_SINK_ENABLED
@@ -64,6 +67,12 @@ namespace {
 
 constexpr const char *kTag = "p4_host";
 constexpr size_t kOtaChunkSize = 4096;
+constexpr size_t kUpdateManifestMaxBytes = 65536;
+constexpr uint32_t kUpdateHttpTimeoutMs = 120000;
+constexpr uint32_t kUpdateInitialCheckDelayMs = 30000;
+constexpr uint32_t kUpdateAutomaticCheckIntervalMs = 24U * 60U * 60U * 1000U;
+constexpr uint32_t kUpdateTaskStackSize = 12288;
+constexpr uint32_t kUpdateSchedulerTaskStackSize = 4096;
 constexpr size_t kSmallJsonBodyLimit = 1024;
 constexpr size_t kConfigJsonBodyLimit = 32768;
 constexpr size_t kNetworkConfigJsonBodyLimit = 1024;
@@ -102,7 +111,7 @@ constexpr int kUsbDeviceAddressListSize = 8;
 constexpr size_t kH2ZigbeeCommandQueueLength = 8;
 constexpr size_t kHaStateHttpMaxResponseBytes = 65536;
 constexpr uint16_t kHttpMaxUriHandlers = 32;
-constexpr uint16_t kHttpRegisteredRouteCount = 28;
+constexpr uint16_t kHttpRegisteredRouteCount = 29;
 static_assert(kHttpRegisteredRouteCount <= kHttpMaxUriHandlers,
               "HTTP route count exceeds ESP HTTP server max_uri_handlers");
 constexpr uint16_t kZigbeePairingWindowSeconds =
@@ -141,6 +150,15 @@ constexpr const char *kNetworkConfigDnsFallbackKey = "dns_fallback";
 constexpr const char *kNetworkModeDhcp = "dhcp";
 constexpr const char *kNetworkModeStatic = "static";
 constexpr const char *kAuthNvsNamespace = "p4_auth";
+constexpr const char *kUpdateNvsNamespace = "updates";
+constexpr const char *kUpdateChannelNvsKey = "channel";
+constexpr const char *kUpdateAutomaticNvsKey = "automatic";
+constexpr const char *kUpdatePendingVersionNvsKey = "pending_ver";
+constexpr const char *kUpdateLastInstalledVersionNvsKey = "installed_ver";
+constexpr const char *kUpdateStableManifestUrl =
+    "https://blondak.github.io/ha-virtual-zigbee/updates/stable.json";
+constexpr const char *kUpdateBetaManifestUrl =
+    "https://blondak.github.io/ha-virtual-zigbee/updates/beta.json";
 constexpr const char *kAuthSaltKey = "salt";
 constexpr const char *kAuthHashKey = "hash";
 constexpr const char *kAuthIterationsKey = "iterations";
@@ -8044,6 +8062,973 @@ esp_err_t p4_ota_upload_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+extern const uint8_t update_manifest_public_key_pem_start[] asm("_binary_update_manifest_public_key_pem_start");
+extern const uint8_t update_manifest_public_key_pem_end[] asm("_binary_update_manifest_public_key_pem_end");
+
+struct OnlineUpdateRuntime {
+    zigbee_mirror::UpdateChannel channel = zigbee_mirror::UpdateChannel::Stable;
+    bool automatic_checks = true;
+    bool busy = false;
+    std::string operation = "idle";
+    std::string phase = "idle";
+    uint32_t progress = 0;
+    uint64_t bytes_received = 0;
+    uint64_t bytes_total = 0;
+    uint32_t last_checked_uptime_ms = 0;
+    std::string current_h2_version;
+    std::string message;
+    std::string error;
+    bool has_manifest = false;
+    bool p4_update_available = false;
+    bool h2_update_available = false;
+    zigbee_mirror::UpdateManifest manifest;
+};
+
+SemaphoreHandle_t g_online_update_lock = nullptr;
+TaskHandle_t g_online_update_task = nullptr;
+TaskHandle_t g_online_update_scheduler_task = nullptr;
+OnlineUpdateRuntime g_online_update;
+
+struct OnlineUpdateLockGuard {
+    bool locked = false;
+
+    OnlineUpdateLockGuard()
+    {
+        if (g_online_update_lock != nullptr) {
+            locked = xSemaphoreTake(g_online_update_lock, pdMS_TO_TICKS(2000)) == pdTRUE;
+        }
+    }
+
+    ~OnlineUpdateLockGuard()
+    {
+        if (locked) {
+            xSemaphoreGive(g_online_update_lock);
+        }
+    }
+};
+
+OnlineUpdateRuntime online_update_snapshot()
+{
+    OnlineUpdateLockGuard lock;
+    return lock.locked ? g_online_update : OnlineUpdateRuntime{};
+}
+
+void online_update_set_phase(const char *phase,
+                             const std::string &message,
+                             uint64_t received = 0,
+                             uint64_t total = 0)
+{
+    OnlineUpdateLockGuard lock;
+    if (!lock.locked) {
+        return;
+    }
+    g_online_update.phase = phase == nullptr ? "unknown" : phase;
+    g_online_update.message = message;
+    g_online_update.error.clear();
+    g_online_update.bytes_received = received;
+    g_online_update.bytes_total = total;
+    g_online_update.progress = total == 0
+                                   ? 0
+                                   : static_cast<uint32_t>(std::min<uint64_t>(100, (received * 100) / total));
+}
+
+void online_update_set_progress(uint64_t received, uint64_t total)
+{
+    OnlineUpdateLockGuard lock;
+    if (!lock.locked) {
+        return;
+    }
+    g_online_update.bytes_received = received;
+    g_online_update.bytes_total = total;
+    g_online_update.progress = total == 0
+                                   ? 0
+                                   : static_cast<uint32_t>(std::min<uint64_t>(100, (received * 100) / total));
+}
+
+void online_update_fail(const std::string &message)
+{
+    OnlineUpdateLockGuard lock;
+    if (!lock.locked) {
+        return;
+    }
+    g_online_update.busy = false;
+    g_online_update.operation = "error";
+    g_online_update.phase = "error";
+    g_online_update.error = message;
+    g_online_update.message.clear();
+}
+
+void online_update_complete(const std::string &message)
+{
+    OnlineUpdateLockGuard lock;
+    if (!lock.locked) {
+        return;
+    }
+    g_online_update.busy = false;
+    g_online_update.operation = "complete";
+    g_online_update.phase = "complete";
+    g_online_update.progress = 100;
+    g_online_update.message = message;
+    g_online_update.error.clear();
+}
+
+esp_err_t save_online_update_settings(zigbee_mirror::UpdateChannel channel, bool automatic_checks)
+{
+    nvs_handle_t handle = 0;
+    esp_err_t err = nvs_open(kUpdateNvsNamespace, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_set_str(handle, kUpdateChannelNvsKey, zigbee_mirror::update_channel_name(channel));
+    if (err == ESP_OK) {
+        err = nvs_set_u8(handle, kUpdateAutomaticNvsKey, automatic_checks ? 1 : 0);
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    return err;
+}
+
+esp_err_t save_online_update_version(const char *key, const std::string &version)
+{
+    nvs_handle_t handle = 0;
+    esp_err_t err = nvs_open(kUpdateNvsNamespace, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = version.empty() ? nvs_erase_key(handle, key) : nvs_set_str(handle, key, version.c_str());
+    if (err == ESP_ERR_NVS_NOT_FOUND && version.empty()) {
+        err = ESP_OK;
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    return err;
+}
+
+bool base64_decode(const std::string &encoded, std::vector<uint8_t> *decoded)
+{
+    if (decoded == nullptr || encoded.empty()) {
+        return false;
+    }
+    std::vector<uint8_t> output((encoded.size() * 3) / 4 + 4);
+    size_t output_size = 0;
+    const int result = mbedtls_base64_decode(output.data(),
+                                             output.size(),
+                                             &output_size,
+                                             reinterpret_cast<const unsigned char *>(encoded.data()),
+                                             encoded.size());
+    if (result != 0) {
+        return false;
+    }
+    output.resize(output_size);
+    *decoded = std::move(output);
+    return true;
+}
+
+bool verify_update_manifest_envelope(const std::string &envelope,
+                                     zigbee_mirror::UpdateChannel expected_channel,
+                                     zigbee_mirror::UpdateManifest *manifest,
+                                     std::string *error)
+{
+    cJSON *root = cJSON_ParseWithLength(envelope.data(), envelope.size());
+    if (root == nullptr || !cJSON_IsObject(root)) {
+        if (root != nullptr) {
+            cJSON_Delete(root);
+        }
+        set_error(error, "update manifest envelope is not valid JSON");
+        return false;
+    }
+
+    const cJSON *version = cJSON_GetObjectItemCaseSensitive(root, "manifestVersion");
+    const cJSON *algorithm = cJSON_GetObjectItemCaseSensitive(root, "algorithm");
+    const cJSON *payload_value = cJSON_GetObjectItemCaseSensitive(root, "payload");
+    const cJSON *signature_value = cJSON_GetObjectItemCaseSensitive(root, "signature");
+    if (!cJSON_IsNumber(version) || version->valueint != 1 ||
+        !cJSON_IsString(algorithm) || algorithm->valuestring == nullptr ||
+        std::strcmp(algorithm->valuestring, "ECDSA-P256-SHA256") != 0 ||
+        !cJSON_IsString(payload_value) || payload_value->valuestring == nullptr ||
+        !cJSON_IsString(signature_value) || signature_value->valuestring == nullptr) {
+        cJSON_Delete(root);
+        set_error(error, "update manifest envelope has unsupported or missing fields");
+        return false;
+    }
+
+    std::vector<uint8_t> payload;
+    std::vector<uint8_t> signature;
+    const bool decoded = base64_decode(payload_value->valuestring, &payload) &&
+                         base64_decode(signature_value->valuestring, &signature);
+    cJSON_Delete(root);
+    if (!decoded || payload.empty() || signature.empty()) {
+        set_error(error, "update manifest payload or signature is not valid base64");
+        return false;
+    }
+
+    std::array<uint8_t, 32> digest = {};
+    if (mbedtls_sha256(payload.data(), payload.size(), digest.data(), 0) != 0) {
+        set_error(error, "failed to hash update manifest payload");
+        return false;
+    }
+
+    mbedtls_pk_context public_key;
+    mbedtls_pk_init(&public_key);
+    const size_t key_size = static_cast<size_t>(update_manifest_public_key_pem_end -
+                                                update_manifest_public_key_pem_start);
+    int result = mbedtls_pk_parse_public_key(&public_key,
+                                             update_manifest_public_key_pem_start,
+                                             key_size);
+    if (result == 0) {
+        result = mbedtls_pk_verify(&public_key,
+                                   MBEDTLS_MD_SHA256,
+                                   digest.data(),
+                                   digest.size(),
+                                   signature.data(),
+                                   signature.size());
+    }
+    mbedtls_pk_free(&public_key);
+    if (result != 0) {
+        set_error(error, "update manifest signature verification failed");
+        return false;
+    }
+
+    const std::string payload_json(reinterpret_cast<const char *>(payload.data()), payload.size());
+    return zigbee_mirror::parse_update_manifest_payload(payload_json,
+                                                        expected_channel,
+                                                        manifest,
+                                                        error);
+}
+
+using UpdateDownloadSink = esp_err_t (*)(const uint8_t *data, size_t size, void *context);
+
+struct UpdateHttpDownload {
+    UpdateDownloadSink sink = nullptr;
+    void *sink_context = nullptr;
+    size_t received = 0;
+    size_t max_size = 0;
+    esp_err_t sink_error = ESP_OK;
+};
+
+esp_err_t update_http_event(esp_http_client_event_t *event)
+{
+    auto *download = static_cast<UpdateHttpDownload *>(event->user_data);
+    if (download == nullptr || event->event_id != HTTP_EVENT_ON_DATA || event->data_len <= 0) {
+        return ESP_OK;
+    }
+    const size_t size = static_cast<size_t>(event->data_len);
+    if (download->received > download->max_size || size > download->max_size - download->received) {
+        download->sink_error = ESP_ERR_NO_MEM;
+        return ESP_FAIL;
+    }
+    if (download->sink != nullptr) {
+        download->sink_error = download->sink(static_cast<const uint8_t *>(event->data),
+                                              size,
+                                              download->sink_context);
+        if (download->sink_error != ESP_OK) {
+            return download->sink_error;
+        }
+    }
+    download->received += size;
+    return ESP_OK;
+}
+
+esp_err_t download_https(const std::string &url,
+                         size_t max_size,
+                         UpdateDownloadSink sink,
+                         void *sink_context,
+                         size_t *received,
+                         std::string *error)
+{
+    if (url.rfind("https://", 0) != 0) {
+        set_error(error, "update URL must use HTTPS");
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    UpdateHttpDownload download;
+    download.sink = sink;
+    download.sink_context = sink_context;
+    download.max_size = max_size;
+
+    esp_http_client_config_t config = {};
+    config.url = url.c_str();
+    config.event_handler = update_http_event;
+    config.user_data = &download;
+    config.timeout_ms = kUpdateHttpTimeoutMs;
+    config.buffer_size = kOtaChunkSize;
+    config.buffer_size_tx = 1024;
+    config.max_redirection_count = 8;
+    config.crt_bundle_attach = esp_crt_bundle_attach;
+
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (client == nullptr) {
+        set_error(error, "failed to create HTTPS update client");
+        return ESP_ERR_NO_MEM;
+    }
+    esp_http_client_set_header(client, "Accept", "application/octet-stream, application/json");
+    esp_http_client_set_header(client, "User-Agent", "zigbee-mirror-p4/" ZM_FIRMWARE_VERSION);
+    const esp_err_t perform_err = esp_http_client_perform(client);
+    const int status = esp_http_client_get_status_code(client);
+    esp_http_client_cleanup(client);
+
+    if (received != nullptr) {
+        *received = download.received;
+    }
+    if (download.sink_error != ESP_OK) {
+        set_error(error, download.sink_error == ESP_ERR_NO_MEM
+                             ? "download exceeds the expected maximum size"
+                             : std::string("update stream failed: ") + esp_err_to_name(download.sink_error));
+        return download.sink_error;
+    }
+    if (perform_err != ESP_OK) {
+        set_error(error, std::string("HTTPS download failed: ") + esp_err_to_name(perform_err));
+        return perform_err;
+    }
+    if (status < 200 || status >= 300) {
+        set_error(error, "update server returned HTTP " + std::to_string(status));
+        return ESP_ERR_HTTP_BASE;
+    }
+    return ESP_OK;
+}
+
+esp_err_t vector_download_sink(const uint8_t *data, size_t size, void *context)
+{
+    auto *output = static_cast<std::vector<uint8_t> *>(context);
+    output->insert(output->end(), data, data + size);
+    return ESP_OK;
+}
+
+struct VerifiedArtifactDownload {
+    const zigbee_mirror::UpdateArtifact *artifact = nullptr;
+    UpdateDownloadSink target_sink = nullptr;
+    void *target_context = nullptr;
+    mbedtls_sha256_context sha = {};
+    size_t received = 0;
+};
+
+esp_err_t verified_artifact_sink(const uint8_t *data, size_t size, void *context)
+{
+    auto *download = static_cast<VerifiedArtifactDownload *>(context);
+    if (mbedtls_sha256_update(&download->sha, data, size) != 0) {
+        return ESP_FAIL;
+    }
+    if (download->target_sink != nullptr) {
+        const esp_err_t err = download->target_sink(data, size, download->target_context);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    download->received += size;
+    online_update_set_progress(download->received, download->artifact->size);
+    return ESP_OK;
+}
+
+esp_err_t download_verified_artifact(const zigbee_mirror::UpdateArtifact &artifact,
+                                     UpdateDownloadSink sink,
+                                     void *sink_context,
+                                     std::string *error)
+{
+    VerifiedArtifactDownload download;
+    download.artifact = &artifact;
+    download.target_sink = sink;
+    download.target_context = sink_context;
+    mbedtls_sha256_init(&download.sha);
+    if (mbedtls_sha256_starts(&download.sha, 0) != 0) {
+        mbedtls_sha256_free(&download.sha);
+        set_error(error, "failed to initialize artifact SHA-256");
+        return ESP_FAIL;
+    }
+
+    size_t received = 0;
+    esp_err_t err = download_https(artifact.url,
+                                   artifact.size,
+                                   verified_artifact_sink,
+                                   &download,
+                                   &received,
+                                   error);
+    std::array<uint8_t, 32> digest = {};
+    if (err == ESP_OK && mbedtls_sha256_finish(&download.sha, digest.data()) != 0) {
+        err = ESP_FAIL;
+        set_error(error, "failed to finalize artifact SHA-256");
+    }
+    mbedtls_sha256_free(&download.sha);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (received != artifact.size) {
+        set_error(error, "downloaded artifact size does not match the signed manifest");
+        return ESP_ERR_INVALID_SIZE;
+    }
+    const std::string actual_sha = bytes_to_hex_exact(digest.data(), digest.size());
+    if (actual_sha != artifact.sha256) {
+        set_error(error, "downloaded artifact SHA-256 does not match the signed manifest");
+        return ESP_ERR_INVALID_CRC;
+    }
+    return ESP_OK;
+}
+
+struct H2OnlineOtaContext {
+    uint16_t sequence = 20000;
+    uint32_t offset = 0;
+    std::string error;
+};
+
+esp_err_t h2_online_ota_sink(const uint8_t *data, size_t size, void *context)
+{
+    auto *ota = static_cast<H2OnlineOtaContext *>(context);
+    size_t consumed = 0;
+    while (consumed < size) {
+        const size_t chunk_size = std::min(size - consumed, zigbee_mirror::ota_protocol::kMaxChunkDataSize);
+        H2OtaAck ack;
+        const esp_err_t err = h2_uart_send_ota_command(
+            ota->sequence++,
+            zigbee_mirror::ota_protocol::kCommandChunk,
+            zigbee_mirror::ota_protocol::make_chunk_payload(ota->offset, data + consumed, chunk_size),
+            ZM_H2_OTA_ACK_TIMEOUT_MS,
+            &ack);
+        const uint32_t next_offset = ota->offset + static_cast<uint32_t>(chunk_size);
+        if (err != ESP_OK || ack.offset != next_offset) {
+            ota->error = err != ESP_OK
+                             ? h2_ota_failure_message("H2 online OTA chunk", err, ack)
+                             : "H2 online OTA chunk returned an unexpected offset";
+            return err != ESP_OK ? err : ESP_ERR_INVALID_RESPONSE;
+        }
+        ota->offset = next_offset;
+        consumed += chunk_size;
+    }
+    return ESP_OK;
+}
+
+esp_err_t install_h2_online_artifact(const zigbee_mirror::UpdateArtifact &artifact, std::string *error)
+{
+    if (read_h2_link_transport() != kH2LinkTransportUartGpio || !g_h2_uart.installed) {
+        set_error(error, "H2 online update requires the active Wiring / UART transport");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (artifact.size > ZM_H2_OTA_MAX_IMAGE_SIZE) {
+        set_error(error, "signed H2 artifact is larger than the H2 OTA limit");
+        return ESP_ERR_INVALID_SIZE;
+    }
+
+    std::vector<uint8_t> expected_sha;
+    if (!hex_to_bytes(artifact.sha256, &expected_sha) || expected_sha.size() != 32) {
+        set_error(error, "signed H2 artifact hash is invalid");
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    H2UartLockGuard lock;
+    if (!lock.take(5000)) {
+        set_error(error, "H2 UART is busy");
+        return ESP_ERR_TIMEOUT;
+    }
+    uart_flush_input(h2_uart_port());
+
+    H2OnlineOtaContext ota;
+    H2RuntimeInfo current;
+    esp_err_t err = h2_uart_autotune_query_info(ota.sequence++, ZM_H2_UART_AUTOTUNE_PROBE_TIMEOUT_MS, &current);
+    if (err != ESP_OK) {
+        set_error(error, "H2 did not respond before online update");
+        return err;
+    }
+
+    H2OtaAck ack;
+    err = h2_uart_send_ota_command(
+        ota.sequence++,
+        zigbee_mirror::ota_protocol::kCommandBegin,
+        zigbee_mirror::ota_protocol::make_begin_payload(static_cast<uint32_t>(artifact.size), expected_sha.data()),
+        ZM_H2_OTA_ACK_TIMEOUT_MS,
+        &ack);
+    if (err != ESP_OK) {
+        set_error(error, h2_ota_failure_message("H2 online OTA begin", err, ack));
+        return err;
+    }
+
+    err = download_verified_artifact(artifact, h2_online_ota_sink, &ota, error);
+    if (err != ESP_OK) {
+        h2_uart_send_ota_abort(ota.sequence++);
+        if (error != nullptr && error->empty() && !ota.error.empty()) {
+            *error = ota.error;
+        }
+        return err;
+    }
+
+    ack = {};
+    err = h2_uart_send_ota_command(
+        ota.sequence++,
+        zigbee_mirror::ota_protocol::kCommandEnd,
+        zigbee_mirror::ota_protocol::make_end_payload(static_cast<uint32_t>(artifact.size), expected_sha.data()),
+        ZM_H2_OTA_END_TIMEOUT_MS,
+        &ack);
+    if (err != ESP_OK || ack.offset != artifact.size) {
+        set_error(error, err != ESP_OK
+                             ? h2_ota_failure_message("H2 online OTA end", err, ack)
+                             : "H2 online OTA end returned an unexpected offset");
+        return err != ESP_OK ? err : ESP_ERR_INVALID_RESPONSE;
+    }
+
+    online_update_set_phase("waiting_h2", "Waiting for H2 to restart and confirm its version");
+    vTaskDelay(pdMS_TO_TICKS(1500));
+    const int64_t validation_started_us = esp_timer_get_time();
+    bool target_version_seen = false;
+    for (int attempt = 0; attempt < 12; ++attempt) {
+        uart_flush_input(h2_uart_port());
+        H2RuntimeInfo refreshed;
+        err = h2_uart_query_info(ota.sequence++, 1500, &refreshed);
+        if (err == ESP_OK && refreshed.info.firmware_version == artifact.version) {
+            target_version_seen = true;
+            if (esp_timer_get_time() - validation_started_us >= 9000000LL) {
+                return ESP_OK;
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+    set_error(error, target_version_seen
+                         ? "H2 target version did not remain healthy through the validation window"
+                         : "H2 restarted but did not confirm the target firmware version");
+    return ESP_ERR_INVALID_RESPONSE;
+}
+
+struct P4OnlineOtaContext {
+    esp_ota_handle_t handle = 0;
+};
+
+esp_err_t p4_online_ota_sink(const uint8_t *data, size_t size, void *context)
+{
+    auto *ota = static_cast<P4OnlineOtaContext *>(context);
+    return esp_ota_write(ota->handle, data, size);
+}
+
+esp_err_t install_p4_online_artifact(const zigbee_mirror::UpdateArtifact &artifact, std::string *error)
+{
+    const esp_partition_t *partition = esp_ota_get_next_update_partition(nullptr);
+    if (partition == nullptr || artifact.size > partition->size) {
+        set_error(error, "P4 OTA partition is unavailable or too small");
+        return ESP_ERR_INVALID_SIZE;
+    }
+
+    P4OnlineOtaContext ota;
+    esp_err_t err = esp_ota_begin(partition, artifact.size, &ota.handle);
+    if (err != ESP_OK) {
+        set_error(error, std::string("P4 OTA begin failed: ") + esp_err_to_name(err));
+        return err;
+    }
+    err = download_verified_artifact(artifact, p4_online_ota_sink, &ota, error);
+    if (err != ESP_OK) {
+        esp_ota_abort(ota.handle);
+        return err;
+    }
+    err = esp_ota_end(ota.handle);
+    if (err != ESP_OK) {
+        set_error(error, std::string("P4 image validation failed: ") + esp_err_to_name(err));
+        return err;
+    }
+    err = save_online_update_version(kUpdatePendingVersionNvsKey, artifact.version);
+    if (err == ESP_OK) {
+        err = esp_ota_set_boot_partition(partition);
+    }
+    if (err != ESP_OK) {
+        save_online_update_version(kUpdatePendingVersionNvsKey, {});
+        set_error(error, std::string("P4 boot partition update failed: ") + esp_err_to_name(err));
+        return err;
+    }
+    return ESP_OK;
+}
+
+std::string query_current_h2_version(uint32_t lock_timeout_ms)
+{
+    if (read_h2_link_transport() != kH2LinkTransportUartGpio || !g_h2_uart.installed) {
+        return {};
+    }
+    H2UartLockGuard lock;
+    if (!lock.take(lock_timeout_ms)) {
+        return {};
+    }
+    H2RuntimeInfo info;
+    static uint16_t sequence = 30000;
+    const esp_err_t err = h2_uart_autotune_query_info(sequence++, ZM_H2_UART_AUTOTUNE_PROBE_TIMEOUT_MS, &info);
+    return err == ESP_OK ? info.info.firmware_version : std::string();
+}
+
+bool artifact_update_available(const zigbee_mirror::UpdateArtifact &artifact, const std::string &current)
+{
+    return current.empty() ||
+           (artifact.version != current &&
+            zigbee_mirror::compare_firmware_versions(artifact.version, current) >= 0);
+}
+
+bool check_online_updates(std::string *error)
+{
+    const OnlineUpdateRuntime settings = online_update_snapshot();
+    const char *manifest_url = settings.channel == zigbee_mirror::UpdateChannel::Beta
+                                   ? kUpdateBetaManifestUrl
+                                   : kUpdateStableManifestUrl;
+    online_update_set_phase("checking", "Downloading and verifying the update manifest");
+
+    std::vector<uint8_t> manifest_bytes;
+    size_t received = 0;
+    const esp_err_t err = download_https(manifest_url,
+                                         kUpdateManifestMaxBytes,
+                                         vector_download_sink,
+                                         &manifest_bytes,
+                                         &received,
+                                         error);
+    if (err != ESP_OK) {
+        return false;
+    }
+
+    zigbee_mirror::UpdateManifest manifest;
+    const std::string envelope(reinterpret_cast<const char *>(manifest_bytes.data()), manifest_bytes.size());
+    if (!verify_update_manifest_envelope(envelope, settings.channel, &manifest, error)) {
+        return false;
+    }
+
+    const std::string p4_version = esp_app_get_description()->version;
+    const std::string h2_version = query_current_h2_version(1000);
+    OnlineUpdateLockGuard lock;
+    if (!lock.locked) {
+        set_error(error, "update state lock is unavailable");
+        return false;
+    }
+    g_online_update.has_manifest = true;
+    g_online_update.manifest = std::move(manifest);
+    g_online_update.current_h2_version = h2_version;
+    g_online_update.p4_update_available = artifact_update_available(g_online_update.manifest.p4, p4_version);
+    g_online_update.h2_update_available = artifact_update_available(g_online_update.manifest.h2, h2_version);
+    g_online_update.last_checked_uptime_ms = p4_uptime_ms();
+    g_online_update.bytes_received = received;
+    g_online_update.bytes_total = received;
+    g_online_update.progress = 100;
+    g_online_update.message = (g_online_update.p4_update_available || g_online_update.h2_update_available)
+                                  ? "A signed firmware update is available"
+                                  : "P4 and H2 are up to date";
+    g_online_update.error.clear();
+    return true;
+}
+
+bool install_online_update(std::string *error)
+{
+    OnlineUpdateRuntime state = online_update_snapshot();
+    if (!state.has_manifest) {
+        if (!check_online_updates(error)) {
+            return false;
+        }
+        state = online_update_snapshot();
+    }
+
+    const std::string current_p4 = esp_app_get_description()->version;
+    const std::string current_h2 = query_current_h2_version(5000);
+    if (zigbee_mirror::compare_firmware_versions(state.manifest.p4.version, current_p4) < 0 ||
+        (!current_h2.empty() &&
+         zigbee_mirror::compare_firmware_versions(state.manifest.h2.version, current_h2) < 0)) {
+        set_error(error, "the signed manifest would downgrade a firmware component");
+        return false;
+    }
+
+    const bool update_h2 = current_h2 != state.manifest.h2.version;
+    const bool update_p4 = current_p4 != state.manifest.p4.version;
+    if (update_h2) {
+        online_update_set_phase("installing_h2", "Downloading and installing H2 firmware", 0, state.manifest.h2.size);
+        if (install_h2_online_artifact(state.manifest.h2, error) != ESP_OK) {
+            return false;
+        }
+        OnlineUpdateLockGuard lock;
+        if (lock.locked) {
+            g_online_update.current_h2_version = state.manifest.h2.version;
+            g_online_update.h2_update_available = false;
+        }
+    }
+
+    if (update_p4) {
+        online_update_set_phase("installing_p4", "Downloading and installing P4 firmware", 0, state.manifest.p4.size);
+        if (install_p4_online_artifact(state.manifest.p4, error) != ESP_OK) {
+            return false;
+        }
+        OnlineUpdateLockGuard lock;
+        if (lock.locked) {
+            g_online_update.operation = "restarting";
+            g_online_update.phase = "restarting_p4";
+            g_online_update.progress = 100;
+            g_online_update.message = "P4 update installed; restarting into the new firmware";
+            g_online_update.error.clear();
+        }
+        schedule_restart("signed online update");
+        return true;
+    }
+
+    online_update_complete(update_h2 ? "H2 firmware update completed" : "P4 and H2 are already up to date");
+    return true;
+}
+
+enum class OnlineUpdateTaskAction : uintptr_t {
+    Check = 1,
+    Install = 2,
+};
+
+void online_update_operation_task(void *arg)
+{
+    const auto action = static_cast<OnlineUpdateTaskAction>(reinterpret_cast<uintptr_t>(arg));
+    std::string error;
+    const bool ok = action == OnlineUpdateTaskAction::Install
+                        ? install_online_update(&error)
+                        : check_online_updates(&error);
+    if (!ok) {
+        ESP_LOGE(kTag, "online update %s failed: %s",
+                 action == OnlineUpdateTaskAction::Install ? "install" : "check",
+                 error.c_str());
+        online_update_fail(error.empty() ? "online update failed" : error);
+    } else if (action == OnlineUpdateTaskAction::Check) {
+        OnlineUpdateLockGuard lock;
+        if (lock.locked) {
+            g_online_update.busy = false;
+            g_online_update.operation = "idle";
+            g_online_update.phase = "idle";
+        }
+    }
+    g_online_update_task = nullptr;
+    vTaskDelete(nullptr);
+}
+
+bool start_online_update_operation(OnlineUpdateTaskAction action, std::string *error)
+{
+    {
+        OnlineUpdateLockGuard lock;
+        if (!lock.locked) {
+            set_error(error, "update state lock is unavailable");
+            return false;
+        }
+        if (g_online_update.busy || g_online_update_task != nullptr) {
+            set_error(error, "another firmware update operation is already running");
+            return false;
+        }
+        g_online_update.busy = true;
+        g_online_update.operation = action == OnlineUpdateTaskAction::Install ? "install" : "check";
+        g_online_update.phase = action == OnlineUpdateTaskAction::Install ? "preparing" : "checking";
+        g_online_update.progress = 0;
+        g_online_update.bytes_received = 0;
+        g_online_update.bytes_total = 0;
+        g_online_update.message.clear();
+        g_online_update.error.clear();
+    }
+    if (xTaskCreate(online_update_operation_task,
+                    "online_update",
+                    kUpdateTaskStackSize,
+                    reinterpret_cast<void *>(static_cast<uintptr_t>(action)),
+                    tskIDLE_PRIORITY + 2,
+                    &g_online_update_task) != pdPASS) {
+        online_update_fail("failed to start the firmware update task");
+        set_error(error, "failed to start the firmware update task");
+        return false;
+    }
+    return true;
+}
+
+std::string online_update_status_json()
+{
+    const OnlineUpdateRuntime state = online_update_snapshot();
+    const std::string p4_version = esp_app_get_description()->version;
+    std::string body = "{\"ok\":true,\"channel\":\"";
+    body += zigbee_mirror::update_channel_name(state.channel);
+    body += "\",\"automaticChecks\":";
+    body += json_bool(state.automatic_checks);
+    const bool install_supported = read_h2_link_transport() == kH2LinkTransportUartGpio && g_h2_uart.installed;
+    body += ",\"installSupported\":";
+    body += json_bool(install_supported);
+    body += ",\"installBlocker\":";
+    body += install_supported ? "null" : "\"Online installation requires the active Wiring / UART H2 transport\"";
+    body += ",\"busy\":";
+    body += json_bool(state.busy);
+    body += ",\"operation\":\"" + zigbee_mirror::json_escape(state.operation) + "\"";
+    body += ",\"phase\":\"" + zigbee_mirror::json_escape(state.phase) + "\"";
+    body += ",\"progress\":" + std::to_string(state.progress);
+    body += ",\"bytesReceived\":" + std::to_string(state.bytes_received);
+    body += ",\"bytesTotal\":" + std::to_string(state.bytes_total);
+    body += ",\"lastCheckedUptimeMs\":" + std::to_string(state.last_checked_uptime_ms);
+    body += ",\"message\":" + json_string_or_null(state.message);
+    body += ",\"error\":" + json_string_or_null(state.error);
+    body += ",\"current\":{\"p4\":\"" + zigbee_mirror::json_escape(p4_version) + "\",\"h2\":";
+    body += json_string_or_null(state.current_h2_version);
+    body += "},\"available\":";
+    if (!state.has_manifest) {
+        body += "null";
+    } else {
+        body += "{\"bundleVersion\":\"" + zigbee_mirror::json_escape(state.manifest.bundle_version) + "\"";
+        body += ",\"commit\":\"" + zigbee_mirror::json_escape(state.manifest.commit) + "\"";
+        body += ",\"publishedAt\":\"" + zigbee_mirror::json_escape(state.manifest.published_at) + "\"";
+        body += ",\"releaseNotes\":\"" + zigbee_mirror::json_escape(state.manifest.release_notes) + "\"";
+        body += ",\"p4\":{\"version\":\"" + zigbee_mirror::json_escape(state.manifest.p4.version) + "\",\"size\":" + std::to_string(state.manifest.p4.size) + ",\"updateAvailable\":" + json_bool(state.p4_update_available) + "}";
+        body += ",\"h2\":{\"version\":\"" + zigbee_mirror::json_escape(state.manifest.h2.version) + "\",\"size\":" + std::to_string(state.manifest.h2.size) + ",\"updateAvailable\":" + json_bool(state.h2_update_available) + "}}";
+    }
+    body += "}";
+    return body;
+}
+
+esp_err_t online_update_handler(httpd_req_t *req)
+{
+    if (require_api_auth(req, req->method != HTTP_GET) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    if (req->method == HTTP_GET) {
+        const std::string body = online_update_status_json();
+        return send_json(req, body.c_str());
+    }
+
+    std::string request_body;
+    if (read_request_body(req, kSmallJsonBodyLimit, &request_body) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    cJSON *root = cJSON_ParseWithLength(request_body.data(), request_body.size());
+    if (root == nullptr || !cJSON_IsObject(root)) {
+        if (root != nullptr) {
+            cJSON_Delete(root);
+        }
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid update request JSON");
+        return ESP_FAIL;
+    }
+
+    if (req->method == HTTP_PUT) {
+        const cJSON *channel_value = cJSON_GetObjectItemCaseSensitive(root, "channel");
+        const cJSON *automatic_value = cJSON_GetObjectItemCaseSensitive(root, "automaticChecks");
+        zigbee_mirror::UpdateChannel channel;
+        if (!cJSON_IsString(channel_value) || channel_value->valuestring == nullptr ||
+            !zigbee_mirror::parse_update_channel(channel_value->valuestring, &channel) ||
+            !cJSON_IsBool(automatic_value)) {
+            cJSON_Delete(root);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "channel and automaticChecks are required");
+            return ESP_FAIL;
+        }
+        const bool automatic_checks = cJSON_IsTrue(automatic_value);
+        cJSON_Delete(root);
+        const esp_err_t err = save_online_update_settings(channel, automatic_checks);
+        if (err != ESP_OK) {
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, esp_err_to_name(err));
+            return ESP_FAIL;
+        }
+        {
+            OnlineUpdateLockGuard lock;
+            if (lock.locked) {
+                const bool channel_changed = g_online_update.channel != channel;
+                g_online_update.channel = channel;
+                g_online_update.automatic_checks = automatic_checks;
+                if (channel_changed) {
+                    g_online_update.has_manifest = false;
+                    g_online_update.p4_update_available = false;
+                    g_online_update.h2_update_available = false;
+                    g_online_update.last_checked_uptime_ms = 0;
+                }
+            }
+        }
+        const std::string response = online_update_status_json();
+        return send_json(req, response.c_str());
+    }
+
+    if (req->method == HTTP_POST) {
+        const cJSON *action_value = cJSON_GetObjectItemCaseSensitive(root, "action");
+        const std::string action = cJSON_IsString(action_value) && action_value->valuestring != nullptr
+                                       ? action_value->valuestring
+                                       : "";
+        cJSON_Delete(root);
+        OnlineUpdateTaskAction task_action;
+        if (action == "check") {
+            task_action = OnlineUpdateTaskAction::Check;
+        } else if (action == "install") {
+            task_action = OnlineUpdateTaskAction::Install;
+        } else {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "action must be check or install");
+            return ESP_FAIL;
+        }
+        std::string error;
+        if (!start_online_update_operation(task_action, &error)) {
+            httpd_resp_set_status(req, "409 Conflict");
+            return httpd_resp_sendstr(req, error.c_str());
+        }
+        httpd_resp_set_status(req, "202 Accepted");
+        return send_json(req, online_update_status_json().c_str());
+    }
+
+    cJSON_Delete(root);
+    httpd_resp_set_status(req, "405 Method Not Allowed");
+    return httpd_resp_sendstr(req, "method not allowed");
+}
+
+void online_update_scheduler_task(void *arg)
+{
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(kUpdateInitialCheckDelayMs));
+    while (true) {
+        const OnlineUpdateRuntime state = online_update_snapshot();
+        if (state.automatic_checks && wait_for_ethernet_ipv4_ready("update checker", kHaStateNetworkReadyWaitMs)) {
+            std::string error;
+            start_online_update_operation(OnlineUpdateTaskAction::Check, &error);
+        }
+        vTaskDelay(pdMS_TO_TICKS(kUpdateAutomaticCheckIntervalMs));
+    }
+}
+
+void initialise_online_update_runtime()
+{
+    if (g_online_update_lock == nullptr) {
+        g_online_update_lock = xSemaphoreCreateMutex();
+    }
+    const std::string channel_value = read_nvs_string(kUpdateNvsNamespace,
+                                                      kUpdateChannelNvsKey,
+                                                      "stable");
+    zigbee_mirror::UpdateChannel channel = zigbee_mirror::UpdateChannel::Stable;
+    zigbee_mirror::parse_update_channel(channel_value, &channel);
+
+    nvs_handle_t handle = 0;
+    uint8_t automatic = 1;
+    if (nvs_open(kUpdateNvsNamespace, NVS_READONLY, &handle) == ESP_OK) {
+        nvs_get_u8(handle, kUpdateAutomaticNvsKey, &automatic);
+        nvs_close(handle);
+    }
+    OnlineUpdateLockGuard lock;
+    if (lock.locked) {
+        g_online_update.channel = channel;
+        g_online_update.automatic_checks = automatic != 0;
+    }
+}
+
+void start_online_update_scheduler()
+{
+    if (g_online_update_scheduler_task != nullptr) {
+        return;
+    }
+    if (xTaskCreate(online_update_scheduler_task,
+                    "update_check",
+                    kUpdateSchedulerTaskStackSize,
+                    nullptr,
+                    tskIDLE_PRIORITY + 1,
+                    &g_online_update_scheduler_task) != pdPASS) {
+        ESP_LOGE(kTag, "failed to start automatic update checker");
+    }
+}
+
+void confirm_running_p4_firmware()
+{
+    for (int attempt = 0; attempt < 50 && g_http_server == nullptr; ++attempt) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    if (g_http_server == nullptr) {
+        ESP_LOGE(kTag, "P4 image was not confirmed because the HTTP server did not start");
+        return;
+    }
+
+    const esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+    if (err != ESP_OK && err != ESP_ERR_NOT_SUPPORTED) {
+        ESP_LOGW(kTag, "failed to confirm running P4 image: %s", esp_err_to_name(err));
+    }
+
+    const std::string pending = read_nvs_string(kUpdateNvsNamespace,
+                                                kUpdatePendingVersionNvsKey,
+                                                {});
+    const std::string current = esp_app_get_description()->version;
+    if (!pending.empty() && pending == current) {
+        save_online_update_version(kUpdateLastInstalledVersionNvsKey, current);
+        save_online_update_version(kUpdatePendingVersionNvsKey, {});
+        ESP_LOGI(kTag, "confirmed signed online update version %s", current.c_str());
+    }
+}
+
 esp_err_t register_route(httpd_handle_t server, const char *uri, httpd_method_t method, esp_err_t (*handler)(httpd_req_t *))
 {
     httpd_uri_t route = {};
@@ -8115,6 +9100,7 @@ httpd_handle_t start_http_server()
         !add_route("/api/ota/status", HTTP_GET, ota_status_handler) ||
         !add_route("/api/ota/p4", HTTP_POST, p4_ota_upload_handler) ||
         !add_route("/api/firmware/h2", HTTP_POST, h2_firmware_upload_handler) ||
+        !add_route("/api/update", static_cast<httpd_method_t>(HTTP_ANY), online_update_handler) ||
         !add_route("/*", HTTP_GET, index_handler)) {
         httpd_stop(server);
         return nullptr;
@@ -8567,6 +9553,7 @@ extern "C" void app_main(void)
     }
     ESP_LOGI(kTag, "starting zigbee mirror P4 host");
     initialise_nvs();
+    initialise_online_update_runtime();
     initialise_auth_runtime();
     const esp_err_t usb_err = initialise_p4_usb_runtime();
     if (usb_err != ESP_OK) {
@@ -8588,5 +9575,7 @@ extern "C" void app_main(void)
     schedule_h2_endpoint_startup_sync();
     start_h2_zigbee_command_bridge();
     start_ha_state_monitor();
+    start_online_update_scheduler();
+    confirm_running_p4_firmware();
     ESP_LOGI(kTag, "P4 web UI auth guard is active");
 }

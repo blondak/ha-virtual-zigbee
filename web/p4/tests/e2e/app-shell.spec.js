@@ -44,6 +44,31 @@ const apiPayloads = {
       version: '0.1.0+playwright',
     },
   },
+  '/api/update': {
+    ok: true,
+    channel: 'stable',
+    automaticChecks: true,
+    installSupported: true,
+    installBlocker: null,
+    busy: false,
+    operation: 'idle',
+    phase: 'idle',
+    progress: 100,
+    current: {
+      p4: '0.1.0+playwright',
+      h2: '0.1.0+playwright',
+    },
+    available: {
+      bundleVersion: '0.2.0',
+      commit: '1234567890abcdef',
+      publishedAt: '2026-07-21T08:00:00Z',
+      releaseNotes: 'Signed stable test release.',
+      p4: { version: '0.2.0', size: 900000, updateAvailable: true },
+      h2: { version: '0.2.0', size: 700000, updateAvailable: true },
+    },
+    message: 'A signed firmware update is available',
+    error: null,
+  },
   '/api/h2/link-config': {
     transport: 'usb_serial_jtag',
     activeTransport: 'usb_serial_jtag',
@@ -663,6 +688,41 @@ test('firmware configuration backup input has visible prepend affordance', async
   await expect(page.getByRole('button', { name: 'Configuration backup file', exact: true })).toBeAttached()
 })
 
+test('signed online update keeps channel settings and installation behind confirmation', async ({ page }) => {
+  const requests = []
+  let updateState = structuredClone(apiPayloads['/api/update'])
+  await page.route('**/api/update', async (route) => {
+    const request = route.request()
+    const body = request.postDataJSON?.() ?? null
+    requests.push({ method: request.method(), body })
+    if (request.method() === 'PUT') {
+      updateState = { ...updateState, ...body, available: null, message: null }
+    }
+    await route.fulfill({
+      status: request.method() === 'POST' ? 202 : 200,
+      contentType: 'application/json',
+      body: JSON.stringify(updateState),
+    })
+  })
+
+  await page.goto('/#firmware')
+  await expect(page.getByRole('heading', { name: 'Signed online updates' })).toBeVisible()
+  await expect(page.getByText('Signed stable test release.')).toBeVisible()
+
+  await page.getByLabel('Release channel').locator('..').click()
+  await page.getByRole('option', { name: 'Beta' }).click()
+  await expect.poll(() => requests.some(({ method, body }) => method === 'PUT' && body?.channel === 'beta')).toBe(true)
+
+  updateState = structuredClone(apiPayloads['/api/update'])
+  await page.reload()
+  await page.getByRole('button', { name: 'Install update' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Install signed firmware update?' })
+  await expect(dialog).toContainText('0.2.0')
+  expect(requests.some(({ method, body }) => method === 'POST' && body?.action === 'install')).toBe(false)
+  await dialog.getByRole('button', { name: 'Install update' }).click()
+  await expect.poll(() => requests.some(({ method, body }) => method === 'POST' && body?.action === 'install')).toBe(true)
+})
+
 test('P4 firmware presents missing OTA metadata as a running application', async ({ page }) => {
   await page.route('**/api/ota/status', async (route) => {
     await route.fulfill({
@@ -676,6 +736,7 @@ test('P4 firmware presents missing OTA metadata as a running application', async
   })
 
   await page.goto('/#firmware')
+  await page.getByRole('tab', { name: 'P4 firmware' }).click()
 
   await expect(page.getByText('Running', { exact: true })).toBeVisible()
   await expect(page.getByText(/OTA state not recorded/)).toBeVisible()
@@ -689,6 +750,7 @@ test('P4 firmware upload requires confirmation and keeps the OTA endpoint', asyn
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) })
   })
   await page.goto('/#firmware')
+  await page.getByRole('tab', { name: 'P4 firmware' }).click()
 
   await page.locator('input[type="file"]').setInputFiles({
     name: 'firmware.p4.bin',

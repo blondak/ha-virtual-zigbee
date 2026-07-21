@@ -14,6 +14,7 @@ add_library(zigbee_mirror_core
     lib/zigbee_mirror/src/json.cpp
     lib/zigbee_mirror/src/mapping.cpp
     lib/zigbee_mirror/src/ota_protocol.cpp
+    lib/zigbee_mirror/src/update_manifest.cpp
     lib/zigbee_mirror/src/uart_frame.cpp
     lib/zigbee_mirror/src/zigbee_endpoint_plan.cpp
 )

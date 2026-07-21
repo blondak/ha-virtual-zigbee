@@ -9,6 +9,7 @@ cmake-build-*/
 dist/
 node_modules/
 .generated/
+.secrets/
 .build-cache/
 compile_commands.json
 firmware/*/compile_commands.json

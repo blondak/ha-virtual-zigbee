@@ -372,6 +372,7 @@ export default {
     title: 'Firmware',
     subtitle: 'Update P4 and H2 firmware or maintain a configuration backup',
     tabs: {
+      online: 'Online update',
       p4: 'P4 firmware',
       h2: 'H2 firmware',
       configuration: 'Configuration',
@@ -432,6 +433,8 @@ export default {
       uploadRunning: 'H2 firmware upload is already running.',
     },
     actions: {
+      checkUpdates: 'Check for updates',
+      installUpdate: 'Install update',
       uploadP4: 'Upload to P4',
       uploadH2: 'Flash H2',
       downloadBackup: 'Download backup',
@@ -439,6 +442,29 @@ export default {
       cancel: 'Cancel',
       confirmUpload: 'Upload firmware',
       confirmRestore: 'Restore configuration',
+    },
+    online: {
+      title: 'Signed online updates',
+      subtitle: 'Check GitHub release channels and update H2 before P4 in one controlled operation.',
+      components: 'Installed components',
+      currentVersion: 'Current version',
+      upToDate: 'Up to date',
+      notChecked: 'No signed release has been checked yet.',
+      channel: 'Release channel',
+      automaticChecks: 'Check automatically',
+      automaticHint: 'The bridge checks the selected channel once a day. Installation always requires confirmation.',
+      transportRequired: 'Online installation requires the active Wiring / UART H2 transport.',
+      working: 'Firmware update operation is running',
+      settingsSaved: 'Online update settings saved.',
+      channels: {
+        stable: 'Stable',
+        beta: 'Beta',
+      },
+      installDialog: {
+        title: 'Install signed firmware update?',
+        text: 'Version {version} will be installed. H2 is updated and verified first, followed by P4.',
+        impact: 'Zigbee and the web interface will be temporarily unavailable. Do not disconnect power during installation.',
+      },
     },
     technical: {
       p4: 'P4 technical details',
@@ -469,6 +495,7 @@ export default {
       text: 'Current supported P4 settings will be overwritten. A P4 restart may be required after the restore.',
     },
     errors: {
+      onlineUpdate: 'Online update failed',
       p4Upload: 'P4 upload failed',
       h2Upload: 'H2 flash failed',
       backup: 'Backup failed',

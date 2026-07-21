@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArchiveRestore, Cpu, Download, Radio, Upload } from '@lucide/vue'
+import { ArchiveRestore, CloudDownload, Cpu, Download, Radio, RefreshCw, Upload } from '@lucide/vue'
 import JsonBlock from '../components/ui/JsonBlock.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import { toneColor } from '../utils/vuetifyTone'
@@ -10,6 +10,22 @@ const props = defineProps({
   ota: {
     type: Object,
     default: null,
+  },
+  onlineUpdate: {
+    type: Object,
+    default: null,
+  },
+  onlineUpdateLoading: {
+    type: Boolean,
+    default: false,
+  },
+  onlineUpdateSaving: {
+    type: Boolean,
+    default: false,
+  },
+  onlineUpdateError: {
+    type: String,
+    default: '',
   },
   firmwareFile: {
     type: Object,
@@ -84,10 +100,16 @@ const emit = defineEmits({
   h2Upload: null,
   backup: null,
   restore: (file) => typeof File === 'undefined' || file instanceof File,
+  onlineSettings: (settings) => Boolean(settings?.channel) && typeof settings?.automaticChecks === 'boolean',
+  onlineCheck: null,
+  onlineInstall: null,
 })
 
 const { t } = useI18n({ useScope: 'global' })
-const activeTab = ref('p4')
+const activeTab = ref('online')
+const updateChannel = ref('stable')
+const automaticChecks = ref(true)
+const onlineInstallDialogOpen = ref(false)
 const uploadDialogOpen = ref(false)
 const uploadTarget = ref('')
 const restoreFile = ref(null)
@@ -128,6 +150,18 @@ const p4Summary = computed(() => {
 const h2Reachable = computed(() => Boolean(props.h2Status?.reachable))
 const h2Firmware = computed(() => props.h2Status?.firmware ?? {})
 const h2Version = computed(() => h2Firmware.value.version ?? '-')
+const availableUpdate = computed(() => props.onlineUpdate?.available ?? null)
+const onlineUpdateAvailable = computed(() => Boolean(
+  availableUpdate.value?.p4?.updateAvailable || availableUpdate.value?.h2?.updateAvailable,
+))
+const onlineUpdateBusy = computed(() => Boolean(props.onlineUpdate?.busy))
+const onlineInstallSupported = computed(() => props.onlineUpdate?.installSupported !== false)
+const onlineCurrentP4 = computed(() => props.onlineUpdate?.current?.p4 || p4Version.value)
+const onlineCurrentH2 = computed(() => props.onlineUpdate?.current?.h2 || h2Version.value)
+const channelItems = computed(() => [
+  { title: t('firmware.online.channels.stable'), value: 'stable' },
+  { title: t('firmware.online.channels.beta'), value: 'beta' },
+])
 const h2FlashSupported = computed(() => Boolean(props.h2Link?.firmwareFlashSupported))
 const h2TransportRestartPending = computed(() => Boolean(props.h2Link?.requiresRestart))
 const advancedMode = computed(() => props.uiMode !== 'standard')
@@ -262,6 +296,15 @@ watch(
   { immediate: true },
 )
 
+watch(
+  () => [props.onlineUpdate?.channel, props.onlineUpdate?.automaticChecks],
+  ([channel, automatic]) => {
+    if (channel === 'stable' || channel === 'beta') updateChannel.value = channel
+    if (typeof automatic === 'boolean') automaticChecks.value = automatic
+  },
+  { immediate: true },
+)
+
 onBeforeUnmount(() => {
   if (uploadClockTimer !== 0) window.clearInterval(uploadClockTimer)
 })
@@ -289,6 +332,18 @@ function confirmRestore() {
   if (!restoreFile.value) return
   restoreDialogOpen.value = false
   emit('restore', restoreFile.value)
+}
+
+function saveOnlineSettings() {
+  emit('onlineSettings', {
+    channel: updateChannel.value,
+    automaticChecks: automaticChecks.value,
+  })
+}
+
+function confirmOnlineInstall() {
+  onlineInstallDialogOpen.value = false
+  emit('onlineInstall')
 }
 
 function formatDuration(value, roundUp = false) {
@@ -320,6 +375,10 @@ function formatBytesPerSecond(value) {
 
     <v-card>
       <v-tabs v-model="activeTab" color="primary" grow show-arrows>
+        <v-tab value="online">
+          <CloudDownload :size="18" class="mr-2" />
+          {{ t('firmware.tabs.online') }}
+        </v-tab>
         <v-tab value="p4">
           <Cpu :size="18" class="mr-2" />
           {{ t('firmware.tabs.p4') }}
@@ -336,6 +395,112 @@ function formatBytesPerSecond(value) {
       <v-divider />
 
       <v-window v-model="activeTab">
+        <v-window-item value="online">
+          <div class="pa-4 pa-sm-6">
+            <div class="d-flex flex-column flex-sm-row align-sm-center justify-space-between ga-4 mb-5">
+              <div>
+                <h2 class="text-h6">{{ t('firmware.online.title') }}</h2>
+                <p class="text-body-2 text-medium-emphasis">{{ t('firmware.online.subtitle') }}</p>
+              </div>
+              <v-btn
+                variant="outlined"
+                :loading="onlineUpdateLoading || (onlineUpdateBusy && onlineUpdate?.operation === 'check')"
+                :disabled="onlineUpdateBusy"
+                @click="$emit('onlineCheck')"
+              >
+                <template #prepend><RefreshCw :size="17" /></template>
+                {{ t('firmware.actions.checkUpdates') }}
+              </v-btn>
+            </div>
+
+            <v-row>
+              <v-col cols="12" md="7">
+                <v-list lines="two" density="comfortable">
+                  <v-list-subheader>{{ t('firmware.online.components') }}</v-list-subheader>
+                  <v-list-item :title="onlineCurrentP4" :subtitle="t('firmware.online.currentVersion')">
+                    <template #prepend><v-avatar color="primary" variant="tonal"><Cpu :size="20" /></v-avatar></template>
+                    <template #append>
+                      <v-chip v-if="availableUpdate" size="small" :color="toneColor(availableUpdate.p4?.updateAvailable ? 'warning' : 'success')" variant="tonal">
+                        {{ availableUpdate.p4?.updateAvailable ? availableUpdate.p4.version : t('firmware.online.upToDate') }}
+                      </v-chip>
+                    </template>
+                  </v-list-item>
+                  <v-list-item :title="onlineCurrentH2" :subtitle="t('firmware.online.currentVersion')">
+                    <template #prepend><v-avatar color="secondary" variant="tonal"><Radio :size="20" /></v-avatar></template>
+                    <template #append>
+                      <v-chip v-if="availableUpdate" size="small" :color="toneColor(availableUpdate.h2?.updateAvailable ? 'warning' : 'success')" variant="tonal">
+                        {{ availableUpdate.h2?.updateAvailable ? availableUpdate.h2.version : t('firmware.online.upToDate') }}
+                      </v-chip>
+                    </template>
+                  </v-list-item>
+                </v-list>
+
+                <v-alert
+                  v-if="!availableUpdate && !onlineUpdateBusy"
+                  class="mt-4"
+                  type="info"
+                  variant="tonal"
+                  :text="t('firmware.online.notChecked')"
+                />
+                <v-alert
+                  v-else-if="availableUpdate?.releaseNotes"
+                  class="mt-4"
+                  type="info"
+                  variant="tonal"
+                  :title="availableUpdate.bundleVersion"
+                  :text="availableUpdate.releaseNotes"
+                />
+              </v-col>
+
+              <v-col cols="12" md="5">
+                <v-form class="d-flex flex-column ga-3" @submit.prevent="saveOnlineSettings">
+                  <v-select
+                    v-model="updateChannel"
+                    :items="channelItems"
+                    :label="t('firmware.online.channel')"
+                    :disabled="onlineUpdateBusy || onlineUpdateSaving"
+                    @update:model-value="saveOnlineSettings"
+                  />
+                  <v-switch
+                    v-model="automaticChecks"
+                    color="primary"
+                    :label="t('firmware.online.automaticChecks')"
+                    :disabled="onlineUpdateBusy || onlineUpdateSaving"
+                    hide-details
+                    @update:model-value="saveOnlineSettings"
+                  />
+                  <p class="text-caption text-medium-emphasis">{{ t('firmware.online.automaticHint') }}</p>
+                </v-form>
+              </v-col>
+            </v-row>
+
+            <div v-if="onlineUpdateBusy" class="mt-5" aria-live="polite">
+              <div class="d-flex justify-space-between text-body-2 mb-2">
+                <span>{{ onlineUpdate?.message || t('firmware.online.working') }}</span>
+                <span>{{ onlineUpdate?.progress || 0 }}%</span>
+              </div>
+              <v-progress-linear color="primary" rounded height="8" :model-value="onlineUpdate?.progress || 0" />
+            </div>
+
+            <v-alert v-if="onlineUpdateError || onlineUpdate?.error" class="mt-5" type="error" variant="tonal" :title="t('firmware.errors.onlineUpdate')" :text="onlineUpdateError || onlineUpdate?.error" role="alert" />
+            <v-alert v-else-if="!onlineInstallSupported" class="mt-5" type="warning" variant="tonal" :text="onlineUpdate?.installBlocker || t('firmware.online.transportRequired')" />
+            <v-alert v-else-if="onlineUpdate?.message && !onlineUpdateBusy" class="mt-5" type="success" variant="tonal" :text="onlineUpdate.message" />
+
+            <div class="d-flex justify-end mt-5">
+              <v-btn
+                color="primary"
+                variant="flat"
+                :disabled="!onlineUpdateAvailable || onlineUpdateBusy || !onlineInstallSupported"
+                :loading="onlineUpdateBusy && onlineUpdate?.operation === 'install'"
+                @click="onlineInstallDialogOpen = true"
+              >
+                <template #prepend><CloudDownload :size="17" /></template>
+                {{ t('firmware.actions.installUpdate') }}
+              </v-btn>
+            </div>
+          </div>
+        </v-window-item>
+
         <v-window-item value="p4">
           <div class="pa-4 pa-sm-6">
             <v-list lines="two" density="comfortable">
@@ -522,6 +687,21 @@ function formatBytesPerSecond(value) {
           <v-spacer />
           <v-btn variant="text" @click="uploadDialogOpen = false">{{ t('firmware.actions.cancel') }}</v-btn>
           <v-btn color="primary" variant="flat" @click="confirmUpload">{{ t('firmware.actions.confirmUpload') }}</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="onlineInstallDialogOpen" max-width="560" aria-labelledby="firmware-online-dialog-title">
+      <v-card>
+        <v-card-title id="firmware-online-dialog-title">{{ t('firmware.online.installDialog.title') }}</v-card-title>
+        <v-card-text>
+          <p>{{ t('firmware.online.installDialog.text', { version: availableUpdate?.bundleVersion || '-' }) }}</p>
+          <v-alert class="mt-4" type="warning" variant="tonal" :text="t('firmware.online.installDialog.impact')" />
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="onlineInstallDialogOpen = false">{{ t('firmware.actions.cancel') }}</v-btn>
+          <v-btn color="primary" variant="flat" @click="confirmOnlineInstall">{{ t('firmware.actions.installUpdate') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>

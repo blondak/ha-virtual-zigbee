@@ -18,6 +18,8 @@ This repository currently contains:
 - Native CMake tests for the shared code.
 - PlatformIO subprojects for P4 and H2 firmware.
 - P4 HTTP API, Ethernet/HA configuration and embedded Vue/Vuetify Web UI.
+- Signed stable/beta online update channels backed by GitHub Releases and
+  GitHub Pages, with H2-first transactional installation from the P4 Web UI.
 - P4 Web UI/API first-run admin password, session cookie login and CSRF
   protection for mutating API requests.
 - Guided first-run setup, Home Assistant entity mapping, device state inspection,
@@ -56,7 +58,6 @@ lib/              shared portable C++ library
 tests/native/     native tests for shared logic
 web/p4/           Vue 3 + Vuetify 4 Web UI and Playwright tests
 docs/             implementation notes and API contracts
-PLAN.md           agreed product/implementation plan
 ```
 
 ## P4 <-> H2 connection and wiring
@@ -170,6 +171,7 @@ dist/partitions.h2.bin
 contain the complete flash layout used for initial/recovery flashing. Builds are
 fingerprinted and skipped when their inputs and outputs are unchanged; use
 `FORCE_REBUILD=1 make build-p4` or `FORCE_REBUILD=1 make build-h2` to force one.
+The shared base version is stored once in the root `VERSION` file.
 
 ## Direct upload and serial monitor
 
@@ -197,6 +199,18 @@ make recovery-upload-p4 P4_PORT=/dev/ttyACM1
 stored configuration.
 
 ## OTA upload
+
+The Firmware page checks signed online update channels by default. Stable
+builds are published from `v*` tags, while every commit on `main` publishes a
+beta prerelease. Release application images are stored as immutable GitHub
+Release assets; fixed channel manifests are deployed under GitHub Pages. See
+[docs/online-updates.md](docs/online-updates.md) for repository setup, release
+commands, key handling and the security model.
+
+Online installation updates and verifies H2 first, waits for H2 to report the
+target version, then updates and restarts P4. It requires the `uart_gpio` H2
+transport. Manual file upload remains available on the P4 and H2 firmware tabs
+as a local recovery path.
 
 Application images can be uploaded over the P4 HTTP API or from the Firmware
 page in Web UI. The H2 firmware is sent
@@ -236,8 +250,9 @@ The current H2 layout requires the Zigbee NVRAM partitions `zb_storage` and
 physical H2 still has an older partition table and cannot be fixed by H2 OTA
 alone.
 
-Each firmware build embeds build metadata. The ESP-IDF app version uses the
-format `0.1.0+YYYYMMDD.HHMMSS`, and the P4 API also exposes the full local ISO
+Each local firmware build embeds build metadata. The ESP-IDF app version uses
+the format `0.2.0+YYYYMMDD.HHMMSS`; CI release builds use the exact stable or
+beta release version. The P4 API also exposes the full local ISO
 timestamp in `/api/health` and `/api/ota/status`.
 
 The P4 build runs `web/p4` through Vite before compiling firmware, converts the

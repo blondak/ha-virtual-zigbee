@@ -1,0 +1,243 @@
+name: Firmware releases
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+concurrency:
+  group: firmware-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/p4/package-lock.json
+
+      - name: Resolve release channel and version
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          short_sha="${GITHUB_SHA::8}"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            channel="stable"
+            version="${GITHUB_REF_NAME#v}"
+            base_version="${version}"
+            release_tag="${GITHUB_REF_NAME}"
+            prerelease="false"
+          else
+            channel="beta"
+            base_version="$(tr -d '[:space:]' < VERSION)"
+            version="${base_version}-beta.${GITHUB_RUN_NUMBER}+g${short_sha}"
+            release_tag="beta-${short_sha}"
+            prerelease="true"
+          fi
+          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid firmware version: ${version}" >&2
+            exit 2
+          fi
+          if [[ "${channel}" == "stable" && ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Stable tags must use vMAJOR.MINOR.PATCH without prerelease/build metadata" >&2
+            exit 2
+          fi
+          echo "channel=${channel}" >> "${GITHUB_OUTPUT}"
+          echo "base_version=${base_version}" >> "${GITHUB_OUTPUT}"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "release_tag=${release_tag}" >> "${GITHUB_OUTPUT}"
+          echo "prerelease=${prerelease}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install build tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install platformio
+          npm ci --prefix web/p4 --no-audit --no-fund
+          npx --prefix web/p4 playwright install --with-deps chromium
+
+      - name: Run native tests
+        run: |
+          cmake -S . -B build/native
+          cmake --build build/native --parallel 2
+          build/native/native_tests
+
+      - name: Run Web UI checks
+        run: |
+          npm run build --prefix web/p4
+          npm run test:e2e --prefix web/p4
+
+      - name: Build release firmware
+        env:
+          ZM_FIRMWARE_VERSION: ${{ steps.release.outputs.version }}
+          ZM_FIRMWARE_BASE_VERSION: ${{ steps.release.outputs.base_version }}
+          FORCE_REBUILD: '1'
+        run: |
+          make build-h2
+          make build-p4
+
+      - name: Create signed update manifest
+        env:
+          UPDATE_MANIFEST_SIGNING_KEY_PEM: ${{ secrets.UPDATE_MANIFEST_SIGNING_KEY_PEM }}
+          CHANNEL: ${{ steps.release.outputs.channel }}
+          VERSION: ${{ steps.release.outputs.version }}
+          RELEASE_TAG: ${{ steps.release.outputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${UPDATE_MANIFEST_SIGNING_KEY_PEM}" ]]; then
+            echo "Repository secret UPDATE_MANIFEST_SIGNING_KEY_PEM is required" >&2
+            exit 2
+          fi
+          key_file="${RUNNER_TEMP}/update-manifest-key.pem"
+          printf '%s\n' "${UPDATE_MANIFEST_SIGNING_KEY_PEM}" > "${key_file}"
+          chmod 600 "${key_file}"
+          if [[ "${CHANNEL}" == "stable" ]]; then
+            notes="Stable firmware release ${VERSION}. See the GitHub release for the full changelog."
+          else
+            notes="Automated beta firmware from commit ${GITHUB_SHA}."
+          fi
+          python firmware/scripts/generate_update_manifest.py \
+            --channel "${CHANNEL}" \
+            --version "${VERSION}" \
+            --commit "${GITHUB_SHA}" \
+            --release-base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}" \
+            --p4-image dist/firmware.p4.bin \
+            --h2-image dist/firmware.h2.bin \
+            --private-key "${key_file}" \
+            --release-notes "${notes}" \
+            --output dist/update-manifest.json
+          python firmware/scripts/verify_update_manifest.py \
+            dist/update-manifest.json \
+            --public-key firmware/p4/keys/update-manifest-public-key.pem \
+            --p4-image dist/firmware.p4.bin \
+            --h2-image dist/firmware.h2.bin
+          rm -f "${key_file}"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.release_tag }}
+          VERSION: ${{ steps.release.outputs.version }}
+          PRERELEASE: ${{ steps.release.outputs.prerelease }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            if [[ "${PRERELEASE}" == "true" ]]; then
+              gh release upload "${RELEASE_TAG}" --clobber \
+                dist/firmware.p4.bin \
+                dist/firmware.p4.factory.bin \
+                dist/firmware.h2.bin \
+                dist/firmware.h2.factory.bin \
+                dist/partitions.h2.bin \
+                dist/update-manifest.json
+            else
+              echo "Stable release ${RELEASE_TAG} already exists; preserving its immutable assets."
+              mkdir -p "${RUNNER_TEMP}/existing-stable"
+              gh release download "${RELEASE_TAG}" --pattern update-manifest.json --dir "${RUNNER_TEMP}/existing-stable"
+              cp "${RUNNER_TEMP}/existing-stable/update-manifest.json" dist/update-manifest.json
+              python firmware/scripts/verify_update_manifest.py \
+                dist/update-manifest.json \
+                --public-key firmware/p4/keys/update-manifest-public-key.pem
+            fi
+          elif [[ "${PRERELEASE}" == "true" ]]; then
+            gh release create "${RELEASE_TAG}" \
+              --target "${GITHUB_SHA}" \
+              --title "Zigbee Mirror ${VERSION}" \
+              --notes "Automated beta firmware from commit ${GITHUB_SHA}." \
+              --prerelease \
+              dist/firmware.p4.bin \
+              dist/firmware.p4.factory.bin \
+              dist/firmware.h2.bin \
+              dist/firmware.h2.factory.bin \
+              dist/partitions.h2.bin \
+              dist/update-manifest.json
+          else
+            gh release create "${RELEASE_TAG}" \
+              --verify-tag \
+              --title "Zigbee Mirror ${VERSION}" \
+              --generate-notes \
+              dist/firmware.p4.bin \
+              dist/firmware.p4.factory.bin \
+              dist/firmware.h2.bin \
+              dist/firmware.h2.factory.bin \
+              dist/partitions.h2.bin \
+              dist/update-manifest.json
+          fi
+
+      - name: Retain the latest 15 beta releases
+        if: steps.release.outputs.channel == 'beta'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_TAG: ${{ steps.release.outputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t old_tags < <(gh release list --limit 100 --json tagName,isPrerelease,publishedAt \
+            --jq '[.[] | select(.isPrerelease and (.tagName | startswith("beta-")))] | sort_by(.publishedAt) | reverse | .[15:] | .[].tagName')
+          for tag in "${old_tags[@]}"; do
+            [[ "${tag}" == "${CURRENT_TAG}" ]] || gh release delete "${tag}" --cleanup-tag --yes
+          done
+
+      - name: Assemble update channel site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ steps.release.outputs.channel }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p pages/updates
+          cp dist/update-manifest.json "pages/updates/${CHANNEL}.json"
+          if [[ "${CHANNEL}" == "beta" ]]; then
+            if stable_tag="$(gh release list --limit 100 --json tagName,isPrerelease,publishedAt --jq '[.[] | select(.isPrerelease | not)] | sort_by(.publishedAt) | reverse | .[0].tagName // empty')" && [[ -n "${stable_tag}" ]]; then
+              mkdir -p "${RUNNER_TEMP}/stable-manifest"
+              gh release download "${stable_tag}" --pattern update-manifest.json --dir "${RUNNER_TEMP}/stable-manifest"
+              cp "${RUNNER_TEMP}/stable-manifest/update-manifest.json" pages/updates/stable.json
+            fi
+          else
+            if beta_tag="$(gh release list --limit 100 --json tagName,isPrerelease,publishedAt --jq '[.[] | select(.isPrerelease and (.tagName | startswith("beta-")))] | sort_by(.publishedAt) | reverse | .[0].tagName // empty')" && [[ -n "${beta_tag}" ]]; then
+              mkdir -p "${RUNNER_TEMP}/beta-manifest"
+              gh release download "${beta_tag}" --pattern update-manifest.json --dir "${RUNNER_TEMP}/beta-manifest"
+              cp "${RUNNER_TEMP}/beta-manifest/update-manifest.json" pages/updates/beta.json
+            fi
+          fi
+          touch pages/.nojekyll
+          printf '<!doctype html><meta charset="utf-8"><title>Zigbee Mirror updates</title><h1>Zigbee Mirror update channels</h1>\n' > pages/index.html
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages
+
+      - name: Deploy update channels to GitHub Pages
+        id: pages
+        uses: actions/deploy-pages@v4

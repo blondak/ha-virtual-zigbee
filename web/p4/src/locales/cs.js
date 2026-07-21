@@ -372,6 +372,7 @@ export default {
     title: 'Firmware',
     subtitle: 'Aktualizace firmwaru P4 a H2 nebo správa zálohy konfigurace',
     tabs: {
+      online: 'Online aktualizace',
       p4: 'Firmware P4',
       h2: 'Firmware H2',
       configuration: 'Konfigurace',
@@ -432,6 +433,8 @@ export default {
       uploadRunning: 'Nahrávání firmwaru H2 již probíhá.',
     },
     actions: {
+      checkUpdates: 'Zkontrolovat aktualizace',
+      installUpdate: 'Nainstalovat aktualizaci',
       uploadP4: 'Nahrát do P4',
       uploadH2: 'Flashovat H2',
       downloadBackup: 'Stáhnout zálohu',
@@ -439,6 +442,29 @@ export default {
       cancel: 'Zrušit',
       confirmUpload: 'Nahrát firmware',
       confirmRestore: 'Obnovit konfiguraci',
+    },
+    online: {
+      title: 'Podepsané online aktualizace',
+      subtitle: 'Kontrola release kanálů na GitHubu a řízená aktualizace H2 před P4.',
+      components: 'Nainstalované komponenty',
+      currentVersion: 'Aktuální verze',
+      upToDate: 'Aktuální',
+      notChecked: 'Zatím nebyl zkontrolován žádný podepsaný release.',
+      channel: 'Release kanál',
+      automaticChecks: 'Kontrolovat automaticky',
+      automaticHint: 'Bridge kontroluje vybraný kanál jednou denně. Instalace vždy vyžaduje potvrzení.',
+      transportRequired: 'Online instalace vyžaduje aktivní transport H2 Wiring / UART.',
+      working: 'Probíhá operace aktualizace firmwaru',
+      settingsSaved: 'Nastavení online aktualizací bylo uloženo.',
+      channels: {
+        stable: 'Stable',
+        beta: 'Beta',
+      },
+      installDialog: {
+        title: 'Nainstalovat podepsanou aktualizaci firmwaru?',
+        text: 'Bude nainstalována verze {version}. Nejprve se aktualizuje a ověří H2, poté P4.',
+        impact: 'Zigbee i webové rozhraní budou dočasně nedostupné. Během instalace neodpojujte napájení.',
+      },
     },
     technical: {
       p4: 'Technické detaily P4',
@@ -469,6 +495,7 @@ export default {
       text: 'Aktuální podporovaná nastavení P4 budou přepsána. Po obnovení může být nutný restart P4.',
     },
     errors: {
+      onlineUpdate: 'Online aktualizace selhala',
       p4Upload: 'Nahrání do P4 selhalo',
       h2Upload: 'Flashování H2 selhalo',
       backup: 'Záloha selhala',

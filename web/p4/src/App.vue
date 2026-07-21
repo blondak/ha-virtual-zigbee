@@ -32,6 +32,10 @@ const haEntityDomains = ['switch', 'light', 'sensor', 'binary_sensor']
 const health = ref(null)
 const config = ref(null)
 const ota = ref(null)
+const onlineUpdate = ref(null)
+const onlineUpdateLoading = ref(false)
+const onlineUpdateSaving = ref(false)
+const onlineUpdateActionError = ref('')
 const h2Link = ref(null)
 const h2Status = ref(null)
 const deviceStates = ref(null)
@@ -127,6 +131,7 @@ const detectedFirmwareVersion = ref('')
 let zigbeePairingStatusTimer = 0
 let h2ZigbeeScanStatusTimer = 0
 let automaticRefreshTimer = 0
+let onlineUpdatePollTimer = 0
 let automaticRefreshInFlight = false
 let p4LogsEventSource = null
 let h2StatusRequestInFlight = false
@@ -199,6 +204,7 @@ function clearAuthenticatedRuntime(message = '') {
   stopZigbeePairingStatusPolling()
   stopH2ZigbeeScanStatusPolling()
   stopAutomaticRefresh()
+  stopOnlineUpdatePoll()
   stopP4LogsStream()
   closeSnackbar()
   csrfToken.value = ''
@@ -393,7 +399,7 @@ async function load() {
     ota.value = await readJson(otaResponse, 'OTA status')
     h2Link.value = await readJson(h2LinkResponse, 'H2 link')
     rememberFirmwareVersion(nextHealth)
-    const followUpRequests = [fetchUsbDevices(), fetchH2Status(), fetchNetwork()]
+    const followUpRequests = [fetchUsbDevices(), fetchH2Status(), fetchNetwork(), refreshOnlineUpdate()]
     if (activePage.value === 'devices') {
       followUpRequests.push(fetchDeviceStates())
     }
@@ -1439,6 +1445,67 @@ async function refreshOtaStatus() {
   }
 }
 
+async function refreshOnlineUpdate({ silent = true } = {}) {
+  if (!silent) onlineUpdateLoading.value = true
+  try {
+    const response = await apiFetch('/api/update', { cache: 'no-store' })
+    onlineUpdate.value = await readJson(response, 'Online update status')
+    if (onlineUpdate.value?.busy) scheduleOnlineUpdatePoll()
+  } catch (err) {
+    if (!silent) onlineUpdateActionError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    if (!silent) onlineUpdateLoading.value = false
+  }
+}
+
+function stopOnlineUpdatePoll() {
+  if (onlineUpdatePollTimer) {
+    window.clearTimeout(onlineUpdatePollTimer)
+    onlineUpdatePollTimer = 0
+  }
+}
+
+function scheduleOnlineUpdatePoll() {
+  stopOnlineUpdatePoll()
+  onlineUpdatePollTimer = window.setTimeout(async () => {
+    onlineUpdatePollTimer = 0
+    await refreshOnlineUpdate()
+  }, 1000)
+}
+
+async function saveOnlineUpdateSettings(settings) {
+  onlineUpdateSaving.value = true
+  onlineUpdateActionError.value = ''
+  try {
+    const response = await apiFetch('/api/update', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(settings),
+    })
+    onlineUpdate.value = await readJson(response, 'Online update settings')
+    showSnackbar(t('firmware.online.settingsSaved'))
+  } catch (err) {
+    onlineUpdateActionError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    onlineUpdateSaving.value = false
+  }
+}
+
+async function runOnlineUpdateAction(action) {
+  onlineUpdateActionError.value = ''
+  try {
+    const response = await apiFetch('/api/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action }),
+    })
+    onlineUpdate.value = await readJson(response, 'Online update action')
+    scheduleOnlineUpdatePoll()
+  } catch (err) {
+    onlineUpdateActionError.value = err instanceof Error ? err.message : String(err)
+  }
+}
+
 async function refreshRuntimeState() {
   if (
     automaticRefreshInFlight
@@ -1458,6 +1525,9 @@ async function refreshRuntimeState() {
 
     if (activePage.value === 'overview' || activePage.value === 'firmware' || activePage.value === 'diagnostics') {
       requests.push(refreshOtaStatus())
+    }
+    if (activePage.value === 'firmware') {
+      requests.push(refreshOnlineUpdate())
     }
     if (activePage.value === 'devices') {
       requests.push(fetchDeviceStates({ silent: true }))
@@ -1619,6 +1689,7 @@ function onVisibilityChange() {
 
   if (document.hidden) {
     stopAutomaticRefresh()
+    stopOnlineUpdatePoll()
     stopZigbeePairingStatusPolling()
     stopH2ZigbeeScanStatusPolling()
     stopP4LogsStream()
@@ -1664,6 +1735,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  stopOnlineUpdatePoll()
   stopAutomaticRefresh()
   stopZigbeePairingStatusPolling()
   stopH2ZigbeeScanStatusPolling()
@@ -1816,6 +1888,10 @@ onBeforeUnmount(() => {
     <FirmwarePage
       v-else-if="currentPage.id === 'firmware'"
       :ota="ota"
+      :online-update="onlineUpdate"
+      :online-update-loading="onlineUpdateLoading"
+      :online-update-saving="onlineUpdateSaving"
+      :online-update-error="onlineUpdateActionError"
       :firmware-file="firmwareFile"
       :upload-error="uploadError"
       :upload-progress="uploadProgress"
@@ -1838,6 +1914,9 @@ onBeforeUnmount(() => {
       @h2-upload="uploadH2Firmware"
       @backup="downloadConfigBackup"
       @restore="restoreConfigBackup"
+      @online-settings="saveOnlineUpdateSettings"
+      @online-check="runOnlineUpdateAction('check')"
+      @online-install="runOnlineUpdateAction('install')"
     />
 
     <H2ConnectionPage

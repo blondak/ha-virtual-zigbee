@@ -444,6 +444,9 @@ before returning the latest H2 status.
 
 ## Firmware
 
+- `GET /api/update`
+- `PUT /api/update`
+- `POST /api/update`
 - `GET /api/ota/status`
 - `POST /api/ota/p4`
   - Body: raw ESP-IDF application image bytes.
@@ -465,3 +468,40 @@ before returning the latest H2 status.
   - `usb_serial_jtag` upload is still pending; the P4 can currently report USB
     device diagnostics, but it does not yet implement an ESP USB Serial/JTAG
     flasher.
+
+`GET /api/update` returns the selected channel, automatic-check preference,
+active operation/phase/progress, current component versions and the most recent
+verified manifest. `available.p4.updateAvailable` and
+`available.h2.updateAvailable` identify which component needs installation.
+`installSupported` and `installBlocker` expose whether the active H2 transport
+can complete the H2-first transaction.
+
+`PUT /api/update` persists update settings in P4 NVS:
+
+```json
+{
+  "channel": "stable",
+  "automaticChecks": true
+}
+```
+
+The supported channels are `stable` and `beta`. Changing the channel discards
+the cached manifest so it cannot be installed under the wrong policy.
+
+`POST /api/update` starts an asynchronous operation and returns HTTP 202:
+
+```json
+{ "action": "check" }
+```
+
+or:
+
+```json
+{ "action": "install" }
+```
+
+Only one operation may run at a time. The client polls `GET /api/update` while
+`busy` is true. Installation verifies the ECDSA-signed manifest and streams
+each artifact with signed size and SHA-256 checks. H2 is installed first and
+must restart with the target version before P4 is written and restarted.
+Online H2 installation currently requires the `uart_gpio` transport.

@@ -2089,6 +2089,26 @@ void mark_running_app_valid()
     }
 }
 
+void delayed_app_validation_task(void *arg)
+{
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(8000));
+    mark_running_app_valid();
+    vTaskDelete(nullptr);
+}
+
+void schedule_running_app_validation()
+{
+    if (xTaskCreate(delayed_app_validation_task,
+                    "app_validate",
+                    2048,
+                    nullptr,
+                    tskIDLE_PRIORITY + 1,
+                    nullptr) != pdPASS) {
+        ESP_LOGE(kTag, "failed to schedule running app validation");
+    }
+}
+
 #if ZM_HAS_ESP_ZIGBEE
 void clear_zigbee_pairing_state(bool cancel_timeout_alarm)
 {
@@ -2965,9 +2985,9 @@ extern "C" void app_main(void)
     initialise_endpoint_config_runtime();
     initialise_zigbee_scan_runtime();
     load_endpoint_config_from_nvs();
-    mark_running_app_valid();
     log_supported_endpoint_types();
     start_runtime_uart_agent();
     start_debug_heartbeat();
     start_zigbee_runtime();
+    schedule_running_app_validation();
 }
