@@ -21,6 +21,7 @@ idf_component_register(
         esp_websocket_client
         json
         mbedtls
+        mqtt
         nvs_flash
         usb
     EMBED_TXTFILES ${CMAKE_SOURCE_DIR}/keys/update-manifest-public-key.pem

@@ -7,7 +7,9 @@
 #include "zigbee_mirror/config.h"
 #include "zigbee_mirror/ha_rest_api.h"
 #include "zigbee_mirror/ha_ws_messages.h"
+#include "zigbee_mirror/json.h"
 #include "zigbee_mirror/mapping.h"
+#include "zigbee_mirror/mqtt_telemetry.h"
 #include "zigbee_mirror/ota_protocol.h"
 #include "zigbee_mirror/update_manifest.h"
 #include "zigbee_mirror/uart_frame.h"
@@ -614,6 +616,63 @@ void test_update_manifests()
            "build metadata does not create a newer version");
 }
 
+void test_mqtt_telemetry()
+{
+    using namespace zigbee_mirror;
+
+    std::string error;
+    expect(validate_mqtt_topic_prefix("zigbee-mirror/aabbccddeeff", 128, &error),
+           "valid MQTT base topic is accepted");
+    expect(!validate_mqtt_topic_prefix("zigbee-mirror/+", 128, &error),
+           "MQTT topic wildcard is rejected");
+    expect(!validate_mqtt_topic_prefix("/zigbee-mirror", 128, &error),
+           "MQTT topic leading slash is rejected");
+
+    MqttTelemetry telemetry;
+    telemetry.bridge_ready = true;
+    telemetry.ha_connected = true;
+    telemetry.h2_connected = true;
+    telemetry.zigbee_joined = true;
+    telemetry.mapping_count = 4;
+    telemetry.active_endpoint_count = 4;
+    telemetry.stale_endpoint_count = 1;
+    telemetry.sync_problem = true;
+    telemetry.p4_version = "0.2.1-beta.7";
+    telemetry.h2_version = "0.2.1-beta.7";
+    telemetry.last_error = "H2 \"late\"";
+    const std::string state = mqtt_telemetry_to_json(telemetry);
+    json::Value state_root;
+    expect(json::parse(state, &state_root, &error), "MQTT telemetry is valid JSON");
+    expect(state.find("\"bridge_ready\":true") != std::string::npos,
+           "MQTT telemetry includes bridge readiness");
+    expect(state.find("\"mapping_count\":4") != std::string::npos,
+           "MQTT telemetry includes mapping count");
+    expect(state.find("H2 \\\"late\\\"") != std::string::npos,
+           "MQTT telemetry escapes errors");
+
+    const std::string discovery = mqtt_device_discovery_to_json(
+        "zigbee_mirror_aabbccddeeff",
+        "Zigbee Mirror",
+        "zigbee-mirror/aabbccddeeff",
+        "0.2.1-beta.7");
+    json::Value discovery_root;
+    expect(json::parse(discovery, &discovery_root, &error), "MQTT discovery is valid JSON");
+    const json::Value *components = json::field(discovery_root, "components");
+    expect(components != nullptr && components->type == json::Value::Type::Object &&
+               components->object_value.size() == 14,
+           "MQTT discovery exposes the expected 14 diagnostic entities");
+    expect(discovery.find("\"components\"") != std::string::npos,
+           "MQTT discovery uses device discovery components");
+    expect(discovery.find("\"p\":\"binary_sensor\"") != std::string::npos,
+           "MQTT discovery includes binary sensors");
+    expect(discovery.find("zigbee-mirror/aabbccddeeff/state") != std::string::npos,
+           "MQTT discovery references the shared state topic");
+    expect(discovery.find("zigbee-mirror/aabbccddeeff/availability") != std::string::npos,
+           "MQTT discovery references retained availability");
+    expect(discovery.find("\"origin\"") != std::string::npos,
+           "MQTT discovery includes required origin metadata");
+}
+
 } // namespace
 
 int main()
@@ -630,6 +689,7 @@ int main()
     test_ha_rest_state_parsing();
     test_zigbee_endpoint_plans();
     test_update_manifests();
+    test_mqtt_telemetry();
 
     if (failures != 0) {
         std::cerr << failures << " test(s) failed\n";

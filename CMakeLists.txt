@@ -13,6 +13,7 @@ add_library(zigbee_mirror_core
     lib/zigbee_mirror/src/ha_ws_messages.cpp
     lib/zigbee_mirror/src/json.cpp
     lib/zigbee_mirror/src/mapping.cpp
+    lib/zigbee_mirror/src/mqtt_telemetry.cpp
     lib/zigbee_mirror/src/ota_protocol.cpp
     lib/zigbee_mirror/src/update_manifest.cpp
     lib/zigbee_mirror/src/uart_frame.cpp

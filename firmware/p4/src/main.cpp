@@ -31,6 +31,8 @@
 #include "esp_http_client.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_mac.h"
+#include "mqtt_client.h"
 #include "esp_netif.h"
 #include "esp_netif_defaults.h"
 #include "esp_ota_ops.h"
@@ -55,6 +57,7 @@
 #include "zigbee_mirror/ha_rest_api.h"
 #include "zigbee_mirror/ha_ws_messages.h"
 #include "zigbee_mirror/mapping.h"
+#include "zigbee_mirror/mqtt_telemetry.h"
 #include "zigbee_mirror/ota_protocol.h"
 #include "zigbee_mirror/update_manifest.h"
 #include "zigbee_mirror/uart_frame.h"
@@ -73,6 +76,18 @@ constexpr uint32_t kUpdateInitialCheckDelayMs = 30000;
 constexpr uint32_t kUpdateAutomaticCheckIntervalMs = 24U * 60U * 60U * 1000U;
 constexpr uint32_t kUpdateTaskStackSize = 12288;
 constexpr uint32_t kUpdateSchedulerTaskStackSize = 4096;
+constexpr uint32_t kMqttManagerTaskStackSize = 8192;
+constexpr uint32_t kMqttMinimumPublishIntervalMs = 1000;
+constexpr uint32_t kMqttNetworkWaitMs = 5000;
+constexpr uint32_t kMqttDefaultHeartbeatSeconds = 60;
+constexpr uint32_t kMqttMinHeartbeatSeconds = 10;
+constexpr uint32_t kMqttMaxHeartbeatSeconds = 3600;
+constexpr size_t kMqttConfigJsonBodyLimit = 16384;
+constexpr size_t kMqttMaxHostnameLength = 253;
+constexpr size_t kMqttMaxUsernameLength = 128;
+constexpr size_t kMqttMaxPasswordLength = 256;
+constexpr size_t kMqttMaxCaCertLength = 3999;
+constexpr size_t kMqttMaxTopicLength = 128;
 constexpr size_t kSmallJsonBodyLimit = 1024;
 constexpr size_t kConfigJsonBodyLimit = 32768;
 constexpr size_t kNetworkConfigJsonBodyLimit = 1024;
@@ -111,7 +126,7 @@ constexpr int kUsbDeviceAddressListSize = 8;
 constexpr size_t kH2ZigbeeCommandQueueLength = 8;
 constexpr size_t kHaStateHttpMaxResponseBytes = 65536;
 constexpr uint16_t kHttpMaxUriHandlers = 32;
-constexpr uint16_t kHttpRegisteredRouteCount = 29;
+constexpr uint16_t kHttpRegisteredRouteCount = 30;
 static_assert(kHttpRegisteredRouteCount <= kHttpMaxUriHandlers,
               "HTTP route count exceeds ESP HTTP server max_uri_handlers");
 constexpr uint16_t kZigbeePairingWindowSeconds =
@@ -155,6 +170,18 @@ constexpr const char *kUpdateChannelNvsKey = "channel";
 constexpr const char *kUpdateAutomaticNvsKey = "automatic";
 constexpr const char *kUpdatePendingVersionNvsKey = "pending_ver";
 constexpr const char *kUpdateLastInstalledVersionNvsKey = "installed_ver";
+constexpr const char *kMqttConfigNvsNamespace = "mqtt_cfg";
+constexpr const char *kMqttEnabledNvsKey = "enabled";
+constexpr const char *kMqttHostNvsKey = "host";
+constexpr const char *kMqttPortNvsKey = "port";
+constexpr const char *kMqttTlsNvsKey = "tls";
+constexpr const char *kMqttUsernameNvsKey = "username";
+constexpr const char *kMqttPasswordNvsKey = "password";
+constexpr const char *kMqttCaCertNvsKey = "ca_pem";
+constexpr const char *kMqttSkipCnNvsKey = "skip_cn";
+constexpr const char *kMqttDiscoveryPrefixNvsKey = "disc_prefix";
+constexpr const char *kMqttBaseTopicNvsKey = "base_topic";
+constexpr const char *kMqttHeartbeatNvsKey = "heartbeat";
 constexpr const char *kUpdateStableManifestUrl =
     "https://blondak.github.io/ha-virtual-zigbee/updates/stable.json";
 constexpr const char *kUpdateBetaManifestUrl =
@@ -356,6 +383,76 @@ struct NetworkConfig {
     std::string dns_main;
     std::string dns_backup;
     std::string dns_fallback;
+};
+
+struct MqttConfig {
+    bool enabled = false;
+    std::string host;
+    uint16_t port = 1883;
+    bool tls = false;
+    std::string username;
+    std::string password;
+    bool password_configured = false;
+    std::string ca_cert_pem;
+    bool ca_cert_configured = false;
+    bool skip_cert_common_name_check = false;
+    std::string discovery_prefix = "homeassistant";
+    std::string base_topic;
+    uint32_t heartbeat_seconds = kMqttDefaultHeartbeatSeconds;
+};
+
+struct MqttRuntimeSnapshot {
+    bool connected = false;
+    std::string state = "disabled";
+    std::string last_error;
+    uint32_t reconnect_count = 0;
+    uint32_t publish_count = 0;
+    int64_t connected_at_us = 0;
+    int64_t last_publish_at_us = 0;
+};
+
+struct MqttRuntime {
+    SemaphoreHandle_t lock = nullptr;
+    esp_mqtt_client_handle_t client = nullptr;
+    TaskHandle_t manager_task = nullptr;
+    bool connected = false;
+    bool restart_requested = false;
+    bool publish_requested = false;
+    bool discovery_requested = false;
+    std::string state = "disabled";
+    std::string last_error;
+    uint32_t reconnect_count = 0;
+    uint32_t publish_count = 0;
+    int64_t connected_at_us = 0;
+    int64_t last_publish_at_us = 0;
+};
+
+struct MqttClientStorage {
+    MqttConfig config;
+    std::string device_id;
+    std::string client_id;
+    std::string effective_base_topic;
+    std::string availability_topic;
+    std::string state_topic;
+    std::string events_topic;
+    std::string discovery_topic;
+    std::string birth_topic;
+};
+
+struct H2TelemetrySnapshot {
+    bool known = false;
+    bool reachable = false;
+    bool zigbee_joined = false;
+    uint32_t active_endpoint_count = 0;
+    std::string firmware_version;
+    std::string last_error;
+    int64_t updated_at_us = 0;
+};
+
+struct HaConfirmedEndpointState {
+    bool valid = false;
+    bool on = false;
+    int64_t updated_at_us = 0;
 };
 
 struct EthernetRuntime {
@@ -589,6 +686,14 @@ SemaphoreHandle_t g_auth_lock = nullptr;
 std::array<AuthSession, kAuthMaxSessions> g_auth_sessions;
 uint32_t g_auth_failed_login_count = 0;
 int64_t g_auth_login_locked_until_us = 0;
+MqttRuntime g_mqtt;
+MqttClientStorage g_mqtt_client_storage;
+SemaphoreHandle_t g_h2_telemetry_lock = nullptr;
+H2TelemetrySnapshot g_h2_telemetry;
+std::array<HaConfirmedEndpointState, 256> g_ha_confirmed_endpoint_states = {};
+portMUX_TYPE g_ha_confirmed_endpoint_state_lock = portMUX_INITIALIZER_UNLOCKED;
+
+void mqtt_request_publish();
 
 constexpr int kH2UartBaudCandidates[] = {
     ZM_H2_UART_BAUD,
@@ -748,6 +853,7 @@ void ha_runtime_set_state(HaRuntimeState state)
     }
     g_ha_runtime.updated_at_us = now_us;
     portEXIT_CRITICAL(&g_ha_runtime_lock);
+    mqtt_request_publish();
 }
 
 void ha_runtime_set_ws_connected(bool connected)
@@ -769,6 +875,7 @@ void ha_runtime_set_ws_connected(bool connected)
     }
     g_ha_runtime.updated_at_us = now_us;
     portEXIT_CRITICAL(&g_ha_runtime_lock);
+    mqtt_request_publish();
 }
 
 void ha_runtime_set_ws_authenticated(bool authenticated)
@@ -783,6 +890,7 @@ void ha_runtime_set_ws_authenticated(bool authenticated)
     }
     g_ha_runtime.updated_at_us = now_us;
     portEXIT_CRITICAL(&g_ha_runtime_lock);
+    mqtt_request_publish();
 }
 
 void ha_runtime_set_ws_subscribed(bool subscribed)
@@ -799,6 +907,7 @@ void ha_runtime_set_ws_subscribed(bool subscribed)
     }
     g_ha_runtime.updated_at_us = now_us;
     portEXIT_CRITICAL(&g_ha_runtime_lock);
+    mqtt_request_publish();
 }
 
 void ha_runtime_mark_error()
@@ -810,6 +919,7 @@ void ha_runtime_mark_error()
     g_ha_runtime.connected_at_us = 0;
     g_ha_runtime.updated_at_us = now_us;
     portEXIT_CRITICAL(&g_ha_runtime_lock);
+    mqtt_request_publish();
 }
 
 void ha_runtime_record_ws_message()
@@ -850,6 +960,77 @@ HaRuntimeStatus ha_runtime_snapshot()
     snapshot = g_ha_runtime;
     portEXIT_CRITICAL(&g_ha_runtime_lock);
     return snapshot;
+}
+
+void update_h2_telemetry(const zigbee_mirror::ota_protocol::InfoPayload *info,
+                         const std::string &error = {},
+                         bool notify_mqtt = true)
+{
+    if (g_h2_telemetry_lock == nullptr) {
+        return;
+    }
+    if (xSemaphoreTake(g_h2_telemetry_lock, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return;
+    }
+    g_h2_telemetry.known = true;
+    g_h2_telemetry.reachable = info != nullptr;
+    g_h2_telemetry.updated_at_us = esp_timer_get_time();
+    g_h2_telemetry.last_error = error;
+    if (info != nullptr) {
+        g_h2_telemetry.zigbee_joined = info->zigbee_joined;
+        g_h2_telemetry.active_endpoint_count = static_cast<uint32_t>(
+            info->zigbee_active_endpoints.empty()
+                ? (info->zigbee_endpoint_id == 0 ? 0 : 1)
+                : info->zigbee_active_endpoints.size());
+        g_h2_telemetry.firmware_version = info->firmware_version;
+    } else {
+        g_h2_telemetry.zigbee_joined = false;
+        g_h2_telemetry.active_endpoint_count = 0;
+    }
+    xSemaphoreGive(g_h2_telemetry_lock);
+    if (notify_mqtt) {
+        mqtt_request_publish();
+    }
+}
+
+H2TelemetrySnapshot h2_telemetry_snapshot()
+{
+    H2TelemetrySnapshot snapshot;
+    if (g_h2_telemetry_lock != nullptr &&
+        xSemaphoreTake(g_h2_telemetry_lock, pdMS_TO_TICKS(100)) == pdTRUE) {
+        snapshot = g_h2_telemetry;
+        xSemaphoreGive(g_h2_telemetry_lock);
+    }
+    return snapshot;
+}
+
+void record_ha_confirmed_endpoint_state(uint8_t endpoint_id, bool on)
+{
+    portENTER_CRITICAL(&g_ha_confirmed_endpoint_state_lock);
+    HaConfirmedEndpointState &state = g_ha_confirmed_endpoint_states[endpoint_id];
+    state.valid = true;
+    state.on = on;
+    state.updated_at_us = esp_timer_get_time();
+    portEXIT_CRITICAL(&g_ha_confirmed_endpoint_state_lock);
+    mqtt_request_publish();
+}
+
+HaConfirmedEndpointState ha_confirmed_endpoint_state_snapshot(uint8_t endpoint_id)
+{
+    portENTER_CRITICAL(&g_ha_confirmed_endpoint_state_lock);
+    const HaConfirmedEndpointState state = g_ha_confirmed_endpoint_states[endpoint_id];
+    portEXIT_CRITICAL(&g_ha_confirmed_endpoint_state_lock);
+    return state;
+}
+
+void clear_ha_confirmed_endpoint_states()
+{
+    portENTER_CRITICAL(&g_ha_confirmed_endpoint_state_lock);
+    for (HaConfirmedEndpointState &state : g_ha_confirmed_endpoint_states) {
+        state.valid = false;
+    }
+    portEXIT_CRITICAL(&g_ha_confirmed_endpoint_state_lock);
+    mqtt_request_publish();
 }
 
 void web_log_append(const char *line)
@@ -2103,6 +2284,244 @@ uint32_t read_nvs_u32(const char *ns, const char *key, uint32_t fallback = 0, bo
         *found = true;
     }
     return value;
+}
+
+bool validate_mqtt_config(MqttConfig *config, std::string *error)
+{
+    if (config == nullptr) {
+        set_error(error, "MQTT config output is null");
+        return false;
+    }
+
+    config->host = trim_ascii(config->host);
+    config->username = trim_ascii(config->username);
+    config->discovery_prefix = trim_ascii(config->discovery_prefix);
+    config->base_topic = trim_ascii(config->base_topic);
+    if (config->discovery_prefix.empty()) {
+        config->discovery_prefix = "homeassistant";
+    }
+    if (config->heartbeat_seconds == 0) {
+        config->heartbeat_seconds = kMqttDefaultHeartbeatSeconds;
+    }
+
+    if (config->host.size() > kMqttMaxHostnameLength ||
+        config->host.find("://") != std::string::npos ||
+        std::any_of(config->host.begin(), config->host.end(), [](unsigned char ch) { return std::isspace(ch); })) {
+        set_error(error, "MQTT host must be a hostname or IP address without a URI scheme");
+        return false;
+    }
+    if (config->enabled && config->host.empty()) {
+        set_error(error, "MQTT host is required when MQTT is enabled");
+        return false;
+    }
+    if (config->port == 0) {
+        set_error(error, "MQTT port must be between 1 and 65535");
+        return false;
+    }
+    if (config->username.size() > kMqttMaxUsernameLength) {
+        set_error(error, "MQTT username is too long");
+        return false;
+    }
+    if (config->password.size() > kMqttMaxPasswordLength) {
+        set_error(error, "MQTT password is too long");
+        return false;
+    }
+    if (config->ca_cert_pem.size() > kMqttMaxCaCertLength) {
+        set_error(error, "MQTT CA certificate is too large");
+        return false;
+    }
+    if (config->heartbeat_seconds < kMqttMinHeartbeatSeconds ||
+        config->heartbeat_seconds > kMqttMaxHeartbeatSeconds) {
+        set_error(error, "MQTT heartbeat must be between 10 and 3600 seconds");
+        return false;
+    }
+    if (!zigbee_mirror::validate_mqtt_topic_prefix(config->discovery_prefix,
+                                                    kMqttMaxTopicLength,
+                                                    error)) {
+        return false;
+    }
+    if (!config->base_topic.empty() &&
+        !zigbee_mirror::validate_mqtt_topic_prefix(config->base_topic,
+                                                    kMqttMaxTopicLength,
+                                                    error)) {
+        return false;
+    }
+
+    config->password_configured = !config->password.empty();
+    config->ca_cert_configured = !config->ca_cert_pem.empty();
+    return true;
+}
+
+MqttConfig read_mqtt_config()
+{
+    MqttConfig config;
+    config.enabled = read_nvs_bool(kMqttConfigNvsNamespace, kMqttEnabledNvsKey, false);
+    config.host = read_nvs_string(kMqttConfigNvsNamespace, kMqttHostNvsKey);
+    config.port = static_cast<uint16_t>(std::min<uint32_t>(65535,
+        read_nvs_u32(kMqttConfigNvsNamespace, kMqttPortNvsKey, 1883)));
+    config.tls = read_nvs_bool(kMqttConfigNvsNamespace, kMqttTlsNvsKey, false);
+    config.username = read_nvs_string(kMqttConfigNvsNamespace, kMqttUsernameNvsKey);
+    config.password = read_nvs_string(kMqttConfigNvsNamespace, kMqttPasswordNvsKey);
+    config.password_configured = !config.password.empty();
+    config.ca_cert_pem = read_nvs_string(kMqttConfigNvsNamespace, kMqttCaCertNvsKey);
+    config.ca_cert_configured = !config.ca_cert_pem.empty();
+    config.skip_cert_common_name_check = read_nvs_bool(kMqttConfigNvsNamespace,
+                                                        kMqttSkipCnNvsKey,
+                                                        false);
+    config.discovery_prefix = read_nvs_string(kMqttConfigNvsNamespace,
+                                               kMqttDiscoveryPrefixNvsKey,
+                                               "homeassistant");
+    config.base_topic = read_nvs_string(kMqttConfigNvsNamespace, kMqttBaseTopicNvsKey);
+    config.heartbeat_seconds = read_nvs_u32(kMqttConfigNvsNamespace,
+                                             kMqttHeartbeatNvsKey,
+                                             kMqttDefaultHeartbeatSeconds);
+
+    std::string error;
+    if (!validate_mqtt_config(&config, &error)) {
+        ESP_LOGW(kTag, "stored MQTT config is invalid; MQTT disabled: %s", error.c_str());
+        config.enabled = false;
+        config.port = config.tls ? 8883 : 1883;
+        config.discovery_prefix = "homeassistant";
+        config.base_topic.clear();
+        config.heartbeat_seconds = kMqttDefaultHeartbeatSeconds;
+    }
+    return config;
+}
+
+esp_err_t save_mqtt_config(const MqttConfig &input)
+{
+    MqttConfig config = input;
+    std::string error;
+    if (!validate_mqtt_config(&config, &error)) {
+        ESP_LOGW(kTag, "refusing to save invalid MQTT config: %s", error.c_str());
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    nvs_handle_t handle = 0;
+    esp_err_t err = nvs_open(kMqttConfigNvsNamespace, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_set_u8(handle, kMqttEnabledNvsKey, config.enabled ? 1 : 0);
+    if (err == ESP_OK) err = nvs_set_optional_str(handle, kMqttHostNvsKey, config.host);
+    if (err == ESP_OK) err = nvs_set_u32(handle, kMqttPortNvsKey, config.port);
+    if (err == ESP_OK) err = nvs_set_u8(handle, kMqttTlsNvsKey, config.tls ? 1 : 0);
+    if (err == ESP_OK) err = nvs_set_optional_str(handle, kMqttUsernameNvsKey, config.username);
+    if (err == ESP_OK) err = nvs_set_optional_str(handle, kMqttPasswordNvsKey, config.password);
+    if (err == ESP_OK) err = nvs_set_optional_str(handle, kMqttCaCertNvsKey, config.ca_cert_pem);
+    if (err == ESP_OK) {
+        err = nvs_set_u8(handle,
+                         kMqttSkipCnNvsKey,
+                         config.skip_cert_common_name_check ? 1 : 0);
+    }
+    if (err == ESP_OK) {
+        err = nvs_set_str(handle, kMqttDiscoveryPrefixNvsKey, config.discovery_prefix.c_str());
+    }
+    if (err == ESP_OK) err = nvs_set_optional_str(handle, kMqttBaseTopicNvsKey, config.base_topic);
+    if (err == ESP_OK) err = nvs_set_u32(handle, kMqttHeartbeatNvsKey, config.heartbeat_seconds);
+    if (err == ESP_OK) err = nvs_commit(handle);
+    nvs_close(handle);
+    return err;
+}
+
+std::string mqtt_config_to_json(const MqttConfig &config, bool include_secrets)
+{
+    std::string body = "{\"enabled\":" + std::string(config.enabled ? "true" : "false") +
+                       ",\"host\":\"" + zigbee_mirror::json_escape(config.host) +
+                       "\",\"port\":" + std::to_string(config.port) +
+                       ",\"tls\":" + (config.tls ? "true" : "false") +
+                       ",\"username\":\"" + zigbee_mirror::json_escape(config.username) + "\"";
+    if (include_secrets) {
+        body += ",\"password\":\"" + zigbee_mirror::json_escape(config.password) + "\"";
+        body += ",\"caCertPem\":\"" + zigbee_mirror::json_escape(config.ca_cert_pem) + "\"";
+    } else {
+        body += ",\"passwordConfigured\":" + std::string(config.password_configured ? "true" : "false");
+        body += ",\"caCertConfigured\":" + std::string(config.ca_cert_configured ? "true" : "false");
+    }
+    body += ",\"skipHostnameCheck\":" +
+            std::string(config.skip_cert_common_name_check ? "true" : "false") +
+            ",\"discoveryPrefix\":\"" + zigbee_mirror::json_escape(config.discovery_prefix) +
+            "\",\"baseTopic\":\"" + zigbee_mirror::json_escape(config.base_topic) +
+            "\",\"heartbeatSeconds\":" + std::to_string(config.heartbeat_seconds) + "}";
+    return body;
+}
+
+bool apply_mqtt_config_json(const std::string &json, MqttConfig *config, std::string *error)
+{
+    if (config == nullptr) {
+        set_error(error, "MQTT config output is null");
+        return false;
+    }
+    cJSON *root = cJSON_ParseWithLength(json.c_str(), json.size());
+    if (root == nullptr || !cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        set_error(error, "MQTT config JSON must be an object");
+        return false;
+    }
+    const cJSON *object = cJSON_GetObjectItemCaseSensitive(root, "config");
+    if (object == nullptr) object = root;
+    if (!cJSON_IsObject(object)) {
+        cJSON_Delete(root);
+        set_error(error, "MQTT config must be an object");
+        return false;
+    }
+
+    auto read_bool = [&](const char *key, bool *value) -> bool {
+        const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, key);
+        if (item == nullptr) return true;
+        if (!cJSON_IsBool(item)) return false;
+        *value = cJSON_IsTrue(item);
+        return true;
+    };
+    auto read_u32 = [&](const char *key, uint32_t *value) -> bool {
+        const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, key);
+        if (item == nullptr) return true;
+        if (!cJSON_IsNumber(item) || item->valuedouble < 0 ||
+            item->valuedouble > 4294967295.0 || item->valuedouble != item->valueint) {
+            return false;
+        }
+        *value = static_cast<uint32_t>(item->valuedouble);
+        return true;
+    };
+
+    if (!read_bool("enabled", &config->enabled) ||
+        !read_bool("tls", &config->tls) ||
+        !read_bool("skipHostnameCheck", &config->skip_cert_common_name_check)) {
+        cJSON_Delete(root);
+        set_error(error, "MQTT enabled, tls and skipHostnameCheck must be booleans");
+        return false;
+    }
+
+    bool present = false;
+    std::string value;
+    const char *string_fields[] = {"host", "username", "password", "caCertPem", "discoveryPrefix", "baseTopic"};
+    for (const char *field : string_fields) {
+        if (!cjson_string_field(object, field, &value, &present)) {
+            cJSON_Delete(root);
+            set_error(error, std::string("MQTT ") + field + " must be a string or null");
+            return false;
+        }
+        if (!present) continue;
+        if (std::strcmp(field, "host") == 0) config->host = value;
+        else if (std::strcmp(field, "username") == 0) config->username = value;
+        else if (std::strcmp(field, "password") == 0) config->password = value;
+        else if (std::strcmp(field, "caCertPem") == 0) config->ca_cert_pem = value;
+        else if (std::strcmp(field, "discoveryPrefix") == 0) config->discovery_prefix = value;
+        else if (std::strcmp(field, "baseTopic") == 0) config->base_topic = value;
+    }
+
+    uint32_t port = config->port;
+    uint32_t heartbeat = config->heartbeat_seconds;
+    if (!read_u32("port", &port) || port == 0 || port > 65535 ||
+        !read_u32("heartbeatSeconds", &heartbeat)) {
+        cJSON_Delete(root);
+        set_error(error, "MQTT port or heartbeatSeconds is invalid");
+        return false;
+    }
+    config->port = static_cast<uint16_t>(port);
+    config->heartbeat_seconds = heartbeat;
+    cJSON_Delete(root);
+    return validate_mqtt_config(config, error);
 }
 
 AuthConfig read_auth_config()
@@ -4268,6 +4687,7 @@ bool record_h2_reported_endpoint_state(const zigbee_mirror::Frame &frame)
              static_cast<unsigned>(payload.endpoint_id),
              payload.on ? "on" : "off",
              frame.type == zigbee_mirror::FrameType::ZigbeeCommand ? "zigbee_command" : "state_applied");
+    mqtt_request_publish();
     return true;
 }
 
@@ -4286,6 +4706,7 @@ void clear_h2_reported_endpoint_states()
         state.valid = false;
     }
     portEXIT_CRITICAL(&g_h2_reported_endpoint_state_lock);
+    mqtt_request_publish();
 }
 
 void h2_uart_enqueue_zigbee_command_frame(const zigbee_mirror::Frame &frame)
@@ -4635,6 +5056,7 @@ bool sync_ha_state_to_h2(HaStateSyncContext *context,
         entry->valid = true;
         entry->on = report.on;
     }
+    record_ha_confirmed_endpoint_state(report.endpoint_id, report.on);
     ESP_LOGI(kTag,
              "%s synced: entity=%s endpoint=%u state=%s",
              source,
@@ -6853,7 +7275,6 @@ esp_err_t network_handler(httpd_req_t *req)
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, esp_err_to_name(err));
         return ESP_FAIL;
     }
-
     ESP_LOGI(kTag,
              "network config saved: mode=%s hostname=%s ipv4=%s dns=%s/%s/%s",
              config.mode.c_str(),
@@ -6871,10 +7292,13 @@ std::string config_backup_response_json()
 {
     const zigbee_mirror::BridgeConfig bridge_config = read_bridge_config();
     const NetworkConfig network_config = read_network_config();
+    const MqttConfig mqtt_config = read_mqtt_config();
     const std::string h2_transport = read_h2_link_transport();
 
     std::string body;
-    body.reserve(1024 + bridge_config.home_assistant.ca_cert_pem.size() + bridge_config.home_assistant.token.size());
+    body.reserve(1024 + bridge_config.home_assistant.ca_cert_pem.size() +
+                 bridge_config.home_assistant.token.size() + mqtt_config.password.size() +
+                 mqtt_config.ca_cert_pem.size());
     body += "{\"ok\":true,\"kind\":\"zigbee-mirror-config-backup\",\"schemaVersion\":1";
     body += ",\"firmware\":{\"name\":\"";
     body += zigbee_mirror::json_escape(ZM_FIRMWARE_NAME);
@@ -6890,6 +7314,8 @@ std::string config_backup_response_json()
     body += zigbee_mirror::json_escape(h2_transport);
     body += "\"},\"network\":";
     body += network_config_to_json(network_config);
+    body += ",\"mqtt\":";
+    body += mqtt_config_to_json(mqtt_config, true);
     body += "}}";
     return body;
 }
@@ -7020,11 +7446,13 @@ esp_err_t h2_status_get_handler(httpd_req_t *req)
 
     const std::string transport = read_h2_link_transport();
     if (transport != kH2LinkTransportUartGpio) {
+        update_h2_telemetry(nullptr, "H2 status requires uart_gpio transport");
         const std::string body = h2_status_unavailable_json(transport, "H2 status requires uart_gpio transport");
         return send_json(req, body.c_str());
     }
 
     if (!g_h2_uart.installed) {
+        update_h2_telemetry(nullptr, "H2 UART runtime is not active");
         const std::string body = h2_status_unavailable_json(transport, "H2 UART runtime is not active");
         return send_json(req, body.c_str());
     }
@@ -7053,6 +7481,7 @@ esp_err_t h2_status_get_handler(httpd_req_t *req)
             g_h2_uart.last_query_reachable = false;
             g_h2_uart.last_query_message = message;
             g_h2_uart.last_query = status.query;
+            update_h2_telemetry(nullptr, message);
             const std::string body = h2_status_unavailable_json(transport, message, &status.query);
             return send_json(req, body.c_str());
         }
@@ -7108,6 +7537,7 @@ esp_err_t h2_status_get_handler(httpd_req_t *req)
     g_h2_uart.last_query_reachable = true;
     g_h2_uart.last_query_message = status.message;
     g_h2_uart.last_query = status.query;
+    update_h2_telemetry(&status.info);
     const std::string body = h2_status_online_json(transport, status.info, status.query);
     return send_json(req, body.c_str());
 }
@@ -7405,6 +7835,7 @@ esp_err_t config_put_handler(httpd_req_t *req)
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, esp_err_to_name(err));
         return ESP_FAIL;
     }
+    clear_ha_confirmed_endpoint_states();
 
     ESP_LOGI(kTag,
              "bridge config saved: device=%s setup=%s ha_url=%s ha_connect=%s token=%s tls=%s ws_tls=%s ca=%s mappings=%u",
@@ -7449,6 +7880,7 @@ esp_err_t mappings_put_handler(httpd_req_t *req)
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, esp_err_to_name(err));
         return ESP_FAIL;
     }
+    clear_ha_confirmed_endpoint_states();
 
     ESP_LOGI(kTag, "bridge mappings saved: %u", static_cast<unsigned>(config.mappings.size()));
 
@@ -8156,6 +8588,7 @@ void online_update_fail(const std::string &message)
     g_online_update.phase = "error";
     g_online_update.error = message;
     g_online_update.message.clear();
+    mqtt_request_publish();
 }
 
 void online_update_complete(const std::string &message)
@@ -8170,6 +8603,7 @@ void online_update_complete(const std::string &message)
     g_online_update.progress = 100;
     g_online_update.message = message;
     g_online_update.error.clear();
+    mqtt_request_publish();
 }
 
 esp_err_t save_online_update_settings(zigbee_mirror::UpdateChannel channel, bool automatic_checks)
@@ -8702,6 +9136,7 @@ bool check_online_updates(std::string *error)
                                   ? "A signed firmware update is available"
                                   : "P4 and H2 are up to date";
     g_online_update.error.clear();
+    mqtt_request_publish();
     return true;
 }
 
@@ -9026,6 +9461,635 @@ void start_online_update_scheduler()
     }
 }
 
+std::string mqtt_device_mac_id()
+{
+    std::array<uint8_t, 6> mac = g_eth.mac_address;
+    if (!g_eth.mac_configured) {
+        if (esp_read_mac(mac.data(), ESP_MAC_ETH) != ESP_OK) {
+            esp_efuse_mac_get_default(mac.data());
+        }
+    }
+    char value[13] = {};
+    std::snprintf(value,
+                  sizeof(value),
+                  "%02x%02x%02x%02x%02x%02x",
+                  mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    return value;
+}
+
+std::string mqtt_effective_base_topic(const MqttConfig &config)
+{
+    return config.base_topic.empty()
+               ? "zigbee-mirror/" + mqtt_device_mac_id()
+               : config.base_topic;
+}
+
+MqttRuntimeSnapshot mqtt_runtime_snapshot()
+{
+    MqttRuntimeSnapshot snapshot;
+    if (g_mqtt.lock != nullptr && xSemaphoreTake(g_mqtt.lock, pdMS_TO_TICKS(100)) == pdTRUE) {
+        snapshot.connected = g_mqtt.connected;
+        snapshot.state = g_mqtt.state;
+        snapshot.last_error = g_mqtt.last_error;
+        snapshot.reconnect_count = g_mqtt.reconnect_count;
+        snapshot.publish_count = g_mqtt.publish_count;
+        snapshot.connected_at_us = g_mqtt.connected_at_us;
+        snapshot.last_publish_at_us = g_mqtt.last_publish_at_us;
+        xSemaphoreGive(g_mqtt.lock);
+    }
+    return snapshot;
+}
+
+void mqtt_set_runtime_state(const std::string &state,
+                            bool connected,
+                            const std::string &error = {})
+{
+    if (g_mqtt.lock == nullptr || xSemaphoreTake(g_mqtt.lock, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return;
+    }
+    const bool was_connected = g_mqtt.connected;
+    g_mqtt.connected = connected;
+    g_mqtt.state = state;
+    g_mqtt.last_error = error;
+    if (connected && !was_connected) {
+        g_mqtt.connected_at_us = esp_timer_get_time();
+    } else if (!connected) {
+        g_mqtt.connected_at_us = 0;
+    }
+    xSemaphoreGive(g_mqtt.lock);
+}
+
+void mqtt_record_publish()
+{
+    if (g_mqtt.lock != nullptr && xSemaphoreTake(g_mqtt.lock, pdMS_TO_TICKS(100)) == pdTRUE) {
+        ++g_mqtt.publish_count;
+        g_mqtt.last_publish_at_us = esp_timer_get_time();
+        xSemaphoreGive(g_mqtt.lock);
+    }
+}
+
+void mqtt_request_publish()
+{
+    TaskHandle_t task = nullptr;
+    if (g_mqtt.lock != nullptr && xSemaphoreTake(g_mqtt.lock, 0) == pdTRUE) {
+        g_mqtt.publish_requested = true;
+        task = g_mqtt.manager_task;
+        xSemaphoreGive(g_mqtt.lock);
+    }
+    if (task != nullptr) {
+        xTaskNotifyGive(task);
+    }
+}
+
+void mqtt_request_discovery()
+{
+    TaskHandle_t task = nullptr;
+    if (g_mqtt.lock != nullptr && xSemaphoreTake(g_mqtt.lock, pdMS_TO_TICKS(100)) == pdTRUE) {
+        g_mqtt.discovery_requested = true;
+        g_mqtt.publish_requested = true;
+        task = g_mqtt.manager_task;
+        xSemaphoreGive(g_mqtt.lock);
+    }
+    if (task != nullptr) {
+        xTaskNotifyGive(task);
+    }
+}
+
+void mqtt_request_restart(const MqttConfig &config)
+{
+    TaskHandle_t task = nullptr;
+    if (g_mqtt.lock != nullptr && xSemaphoreTake(g_mqtt.lock, pdMS_TO_TICKS(100)) == pdTRUE) {
+        g_mqtt.restart_requested = true;
+        g_mqtt.publish_requested = true;
+        g_mqtt.discovery_requested = true;
+        g_mqtt.state = config.enabled ? "restarting" : "disabling";
+        g_mqtt.last_error.clear();
+        task = g_mqtt.manager_task;
+        xSemaphoreGive(g_mqtt.lock);
+    }
+    if (task != nullptr) {
+        xTaskNotifyGive(task);
+    }
+}
+
+bool mqtt_take_request_flags(bool *restart, bool *publish, bool *discovery)
+{
+    if (restart != nullptr) *restart = false;
+    if (publish != nullptr) *publish = false;
+    if (discovery != nullptr) *discovery = false;
+    if (g_mqtt.lock == nullptr || xSemaphoreTake(g_mqtt.lock, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return false;
+    }
+    if (restart != nullptr) *restart = g_mqtt.restart_requested;
+    if (publish != nullptr) *publish = g_mqtt.publish_requested;
+    if (discovery != nullptr) *discovery = g_mqtt.discovery_requested;
+    g_mqtt.restart_requested = false;
+    g_mqtt.publish_requested = false;
+    g_mqtt.discovery_requested = false;
+    xSemaphoreGive(g_mqtt.lock);
+    return true;
+}
+
+void mqtt_note_reconnect()
+{
+    if (g_mqtt.lock != nullptr && xSemaphoreTake(g_mqtt.lock, pdMS_TO_TICKS(100)) == pdTRUE) {
+        ++g_mqtt.reconnect_count;
+        xSemaphoreGive(g_mqtt.lock);
+    }
+}
+
+void mqtt_event_handler(void *handler_args,
+                        esp_event_base_t base,
+                        int32_t event_id,
+                        void *event_data)
+{
+    (void)handler_args;
+    (void)base;
+    auto *event = static_cast<esp_mqtt_event_handle_t>(event_data);
+    if (event == nullptr) {
+        return;
+    }
+
+    switch (event_id) {
+    case MQTT_EVENT_CONNECTED:
+        mqtt_set_runtime_state("connected", true);
+        mqtt_note_reconnect();
+        esp_mqtt_client_subscribe(event->client, g_mqtt_client_storage.birth_topic.c_str(), 1);
+        mqtt_request_discovery();
+        ESP_LOGI(kTag, "MQTT connected to %s:%u", g_mqtt_client_storage.config.host.c_str(),
+                 static_cast<unsigned>(g_mqtt_client_storage.config.port));
+        break;
+    case MQTT_EVENT_DISCONNECTED:
+        {
+            const MqttRuntimeSnapshot runtime = mqtt_runtime_snapshot();
+            mqtt_set_runtime_state("disconnected",
+                                   false,
+                                   runtime.last_error.empty() ? "broker connection lost" : runtime.last_error);
+        }
+        ESP_LOGW(kTag, "MQTT disconnected");
+        break;
+    case MQTT_EVENT_ERROR: {
+        std::string message = "MQTT connection error";
+        if (event->error_handle != nullptr) {
+            if (event->error_handle->error_type == MQTT_ERROR_TYPE_CONNECTION_REFUSED) {
+                message += ": broker refused connection (" +
+                           std::to_string(event->error_handle->connect_return_code) + ")";
+            } else if (event->error_handle->esp_tls_last_esp_err != ESP_OK) {
+                message += ": ";
+                message += esp_err_to_name(event->error_handle->esp_tls_last_esp_err);
+            } else if (event->error_handle->esp_transport_sock_errno != 0) {
+                message += ": socket errno ";
+                message += std::to_string(event->error_handle->esp_transport_sock_errno);
+            }
+        }
+        mqtt_set_runtime_state("error", false, message);
+        ESP_LOGW(kTag, "%s", message.c_str());
+        break;
+    }
+    case MQTT_EVENT_DATA:
+        if (event->topic != nullptr && event->data != nullptr &&
+            event->topic_len == static_cast<int>(g_mqtt_client_storage.birth_topic.size()) &&
+            std::memcmp(event->topic,
+                        g_mqtt_client_storage.birth_topic.data(),
+                        g_mqtt_client_storage.birth_topic.size()) == 0 &&
+            event->current_data_offset == 0 && event->data_len == event->total_data_len &&
+            std::string_view(event->data, static_cast<size_t>(event->data_len)) == "online") {
+            mqtt_request_discovery();
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+void mqtt_prepare_client_storage(const MqttConfig &config)
+{
+    g_mqtt_client_storage = {};
+    g_mqtt_client_storage.config = config;
+    const std::string mac_id = mqtt_device_mac_id();
+    g_mqtt_client_storage.device_id = "zigbee_mirror_" + mac_id;
+    g_mqtt_client_storage.client_id = "zigbee-mirror-" + mac_id;
+    g_mqtt_client_storage.effective_base_topic = mqtt_effective_base_topic(config);
+    g_mqtt_client_storage.availability_topic = g_mqtt_client_storage.effective_base_topic + "/availability";
+    g_mqtt_client_storage.state_topic = g_mqtt_client_storage.effective_base_topic + "/state";
+    g_mqtt_client_storage.events_topic = g_mqtt_client_storage.effective_base_topic + "/events";
+    g_mqtt_client_storage.discovery_topic = config.discovery_prefix + "/device/" +
+                                              g_mqtt_client_storage.device_id + "/config";
+    g_mqtt_client_storage.birth_topic = config.discovery_prefix + "/status";
+}
+
+esp_err_t mqtt_start_client(const MqttConfig &config)
+{
+    mqtt_prepare_client_storage(config);
+    esp_mqtt_client_config_t client_config = {};
+    client_config.broker.address.hostname = g_mqtt_client_storage.config.host.c_str();
+    client_config.broker.address.port = g_mqtt_client_storage.config.port;
+    client_config.broker.address.transport = g_mqtt_client_storage.config.tls
+                                                 ? MQTT_TRANSPORT_OVER_SSL
+                                                 : MQTT_TRANSPORT_OVER_TCP;
+    if (g_mqtt_client_storage.config.tls) {
+        if (g_mqtt_client_storage.config.ca_cert_pem.empty()) {
+            client_config.broker.verification.crt_bundle_attach = esp_crt_bundle_attach;
+        } else {
+            client_config.broker.verification.certificate =
+                g_mqtt_client_storage.config.ca_cert_pem.c_str();
+        }
+        client_config.broker.verification.skip_cert_common_name_check =
+            g_mqtt_client_storage.config.skip_cert_common_name_check;
+    }
+    client_config.credentials.client_id = g_mqtt_client_storage.client_id.c_str();
+    client_config.credentials.username = g_mqtt_client_storage.config.username.empty()
+                                             ? nullptr
+                                             : g_mqtt_client_storage.config.username.c_str();
+    client_config.credentials.authentication.password = g_mqtt_client_storage.config.password.empty()
+                                                            ? nullptr
+                                                            : g_mqtt_client_storage.config.password.c_str();
+    client_config.session.protocol_ver = MQTT_PROTOCOL_V_3_1_1;
+    client_config.session.keepalive = 60;
+    client_config.session.last_will.topic = g_mqtt_client_storage.availability_topic.c_str();
+    client_config.session.last_will.msg = "offline";
+    client_config.session.last_will.qos = 1;
+    client_config.session.last_will.retain = 1;
+    client_config.network.reconnect_timeout_ms = 5000;
+    client_config.network.timeout_ms = 10000;
+    client_config.task.stack_size = 6144;
+    client_config.buffer.size = 12288;
+    client_config.buffer.out_size = 12288;
+    client_config.outbox.limit = 32768;
+
+    g_mqtt.client = esp_mqtt_client_init(&client_config);
+    if (g_mqtt.client == nullptr) {
+        mqtt_set_runtime_state("error", false, "MQTT client initialization failed");
+        return ESP_ERR_NO_MEM;
+    }
+    esp_err_t err = esp_mqtt_client_register_event(g_mqtt.client,
+                                                    MQTT_EVENT_ANY,
+                                                    mqtt_event_handler,
+                                                    nullptr);
+    if (err == ESP_OK) {
+        mqtt_set_runtime_state("connecting", false);
+        err = esp_mqtt_client_start(g_mqtt.client);
+    }
+    if (err != ESP_OK) {
+        esp_mqtt_client_destroy(g_mqtt.client);
+        g_mqtt.client = nullptr;
+        mqtt_set_runtime_state("error", false, std::string("MQTT start failed: ") + esp_err_to_name(err));
+    }
+    return err;
+}
+
+void mqtt_stop_client(bool clear_discovery)
+{
+    if (g_mqtt.client == nullptr) {
+        return;
+    }
+    const MqttRuntimeSnapshot runtime = mqtt_runtime_snapshot();
+    if (runtime.connected) {
+        if (clear_discovery) {
+            esp_mqtt_client_publish(g_mqtt.client,
+                                    g_mqtt_client_storage.discovery_topic.c_str(),
+                                    "",
+                                    0,
+                                    1,
+                                    1);
+        }
+        esp_mqtt_client_publish(g_mqtt.client,
+                                g_mqtt_client_storage.availability_topic.c_str(),
+                                "offline",
+                                0,
+                                1,
+                                1);
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    esp_mqtt_client_stop(g_mqtt.client);
+    esp_mqtt_client_destroy(g_mqtt.client);
+    g_mqtt.client = nullptr;
+    g_mqtt_client_storage = {};
+}
+
+int mqtt_enqueue(const std::string &topic,
+                 const std::string &payload,
+                 int qos,
+                 bool retain)
+{
+    if (g_mqtt.client == nullptr || !mqtt_runtime_snapshot().connected) {
+        return -1;
+    }
+    const int message_id = esp_mqtt_client_enqueue(g_mqtt.client,
+                                                    topic.c_str(),
+                                                    payload.c_str(),
+                                                    static_cast<int>(payload.size()),
+                                                    qos,
+                                                    retain ? 1 : 0,
+                                                    qos > 0);
+    if (message_id >= 0) {
+        mqtt_record_publish();
+    }
+    return message_id;
+}
+
+void mqtt_refresh_h2_telemetry()
+{
+    const std::string transport = read_h2_link_transport();
+    if (transport != kH2LinkTransportUartGpio || !g_h2_uart.installed) {
+        update_h2_telemetry(nullptr, "H2 UART transport is unavailable", false);
+        return;
+    }
+    H2UartLockGuard lock;
+    if (!lock.take(100)) {
+        return;
+    }
+    uart_flush_input(h2_uart_port());
+    static uint16_t sequence = 12000;
+    H2RuntimeInfo status;
+    const esp_err_t err = h2_uart_query_info(sequence++,
+                                             ZM_H2_UART_AUTOTUNE_PROBE_TIMEOUT_MS,
+                                             &status);
+    if (sequence < 12000) sequence = 12000;
+    if (err == ESP_OK) {
+        update_h2_telemetry(&status.info, {}, false);
+    } else {
+        update_h2_telemetry(nullptr,
+                            status.message.empty() ? esp_err_to_name(err) : status.message,
+                            false);
+    }
+}
+
+zigbee_mirror::MqttTelemetry mqtt_collect_telemetry()
+{
+    zigbee_mirror::MqttTelemetry telemetry;
+    const zigbee_mirror::BridgeConfig config = read_bridge_config();
+    const HaRuntimeStatus ha = ha_runtime_snapshot();
+    const H2TelemetrySnapshot h2 = h2_telemetry_snapshot();
+    const OnlineUpdateRuntime update = online_update_snapshot();
+    const int64_t now_us = esp_timer_get_time();
+
+    telemetry.ha_connected = ha.state == HaRuntimeState::Connected &&
+                             ha.ws_connected && ha.ws_authenticated && ha.ws_subscribed;
+    telemetry.h2_connected = h2.known && h2.reachable;
+    telemetry.zigbee_joined = telemetry.h2_connected && h2.zigbee_joined;
+    telemetry.mapping_count = static_cast<uint32_t>(config.mappings.size());
+    telemetry.active_endpoint_count = h2.active_endpoint_count;
+    telemetry.p4_version = ZM_FIRMWARE_VERSION;
+    telemetry.h2_version = h2.firmware_version.empty() ? "unknown" : h2.firmware_version;
+    telemetry.update_available = update.p4_update_available || update.h2_update_available;
+    telemetry.uptime_seconds = static_cast<uint64_t>(now_us / 1000000LL);
+
+    for (const zigbee_mirror::Mapping &mapping : config.mappings) {
+        if (mapping.domain != zigbee_mirror::EntityDomain::Switch &&
+            mapping.domain != zigbee_mirror::EntityDomain::Light) {
+            continue;
+        }
+        const H2ReportedEndpointState h2_state = h2_reported_endpoint_state_snapshot(mapping.endpoint_id);
+        const HaConfirmedEndpointState ha_state = ha_confirmed_endpoint_state_snapshot(mapping.endpoint_id);
+        const bool stale = !h2_state.valid || h2_state.received_at_us <= 0 ||
+                           now_us - h2_state.received_at_us >
+                               static_cast<int64_t>(ZM_H2_STATE_STALE_AFTER_MS) * 1000LL;
+        if (stale) {
+            ++telemetry.stale_endpoint_count;
+        } else if (ha_state.valid && h2_state.on != ha_state.on) {
+            ++telemetry.out_of_sync_count;
+        }
+    }
+    telemetry.sync_problem = telemetry.stale_endpoint_count > 0 || telemetry.out_of_sync_count > 0;
+    telemetry.bridge_ready = config.setup_completed && telemetry.ha_connected &&
+                             telemetry.h2_connected && telemetry.zigbee_joined &&
+                             telemetry.mapping_count > 0 && !telemetry.sync_problem;
+    if (!h2.last_error.empty()) {
+        telemetry.last_error = h2.last_error;
+    } else if (!update.error.empty()) {
+        telemetry.last_error = update.error;
+    }
+    return telemetry;
+}
+
+void mqtt_publish_change_event(const char *type, bool value)
+{
+    const std::string payload = std::string("{\"type\":\"") + type +
+                                "\",\"state\":\"" + (value ? "on" : "off") +
+                                "\",\"uptimeMs\":" +
+                                std::to_string(static_cast<unsigned long long>(esp_timer_get_time() / 1000LL)) + "}";
+    mqtt_enqueue(g_mqtt_client_storage.events_topic, payload, 0, false);
+}
+
+void mqtt_publish_telemetry(const MqttConfig &config,
+                            bool publish_discovery,
+                            bool refresh_h2,
+                            zigbee_mirror::MqttTelemetry *previous,
+                            bool *has_previous)
+{
+    if (refresh_h2) {
+        mqtt_refresh_h2_telemetry();
+    }
+    if (publish_discovery) {
+        const zigbee_mirror::BridgeConfig bridge = read_bridge_config();
+        const std::string discovery = zigbee_mirror::mqtt_device_discovery_to_json(
+            g_mqtt_client_storage.device_id,
+            bridge.device_name,
+            g_mqtt_client_storage.effective_base_topic,
+            ZM_FIRMWARE_VERSION);
+        mqtt_enqueue(g_mqtt_client_storage.discovery_topic, discovery, 1, false);
+        mqtt_enqueue(g_mqtt_client_storage.availability_topic, "online", 1, true);
+    }
+
+    const zigbee_mirror::MqttTelemetry telemetry = mqtt_collect_telemetry();
+    mqtt_enqueue(g_mqtt_client_storage.state_topic,
+                 zigbee_mirror::mqtt_telemetry_to_json(telemetry),
+                 1,
+                 false);
+    if (previous != nullptr && has_previous != nullptr && *has_previous) {
+        if (previous->bridge_ready != telemetry.bridge_ready) {
+            mqtt_publish_change_event("bridge_ready", telemetry.bridge_ready);
+        }
+        if (previous->ha_connected != telemetry.ha_connected) {
+            mqtt_publish_change_event("ha_connection", telemetry.ha_connected);
+        }
+        if (previous->h2_connected != telemetry.h2_connected) {
+            mqtt_publish_change_event("h2_connection", telemetry.h2_connected);
+        }
+        if (previous->zigbee_joined != telemetry.zigbee_joined) {
+            mqtt_publish_change_event("zigbee_network", telemetry.zigbee_joined);
+        }
+        if (previous->sync_problem != telemetry.sync_problem) {
+            mqtt_publish_change_event("sync_problem", telemetry.sync_problem);
+        }
+        if (previous->update_available != telemetry.update_available) {
+            mqtt_publish_change_event("update_available", telemetry.update_available);
+        }
+    }
+    if (previous != nullptr && has_previous != nullptr) {
+        *previous = telemetry;
+        *has_previous = true;
+    }
+    (void)config;
+}
+
+void mqtt_manager_task(void *arg)
+{
+    (void)arg;
+    zigbee_mirror::MqttTelemetry previous;
+    bool has_previous = false;
+    int64_t last_publish_us = 0;
+    int64_t last_heartbeat_us = 0;
+
+    while (true) {
+        MqttConfig config = read_mqtt_config();
+        bool restart = false;
+        bool publish = false;
+        bool discovery = false;
+        mqtt_take_request_flags(&restart, &publish, &discovery);
+
+        if (restart || (!config.enabled && g_mqtt.client != nullptr)) {
+            mqtt_stop_client(true);
+            has_previous = false;
+            last_publish_us = 0;
+            last_heartbeat_us = 0;
+        }
+        if (!config.enabled) {
+            mqtt_set_runtime_state("disabled", false);
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5000));
+            continue;
+        }
+        if (!ethernet_ipv4_ready()) {
+            mqtt_set_runtime_state("waiting_network", false);
+            wait_for_ethernet_ipv4_ready("MQTT", kMqttNetworkWaitMs);
+            continue;
+        }
+        if (g_mqtt.client == nullptr && mqtt_start_client(config) != ESP_OK) {
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5000));
+            continue;
+        }
+
+        const MqttRuntimeSnapshot runtime = mqtt_runtime_snapshot();
+        if (!runtime.connected) {
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+            continue;
+        }
+
+        const int64_t now_us = esp_timer_get_time();
+        const int64_t heartbeat_us = static_cast<int64_t>(config.heartbeat_seconds) * 1000000LL;
+        const bool heartbeat_due = last_heartbeat_us == 0 || now_us - last_heartbeat_us >= heartbeat_us;
+        if (!publish && !discovery && !heartbeat_due) {
+            const int64_t remaining_us = heartbeat_us - (now_us - last_heartbeat_us);
+            ulTaskNotifyTake(pdTRUE,
+                             pdMS_TO_TICKS(static_cast<uint32_t>(std::max<int64_t>(1, remaining_us / 1000LL))));
+            continue;
+        }
+        if (last_publish_us > 0 && now_us - last_publish_us <
+                                       static_cast<int64_t>(kMqttMinimumPublishIntervalMs) * 1000LL) {
+            vTaskDelay(pdMS_TO_TICKS(kMqttMinimumPublishIntervalMs));
+        }
+
+        mqtt_publish_telemetry(config,
+                               discovery,
+                               heartbeat_due || discovery,
+                               &previous,
+                               &has_previous);
+        last_publish_us = esp_timer_get_time();
+        if (heartbeat_due || discovery) {
+            last_heartbeat_us = last_publish_us;
+        }
+    }
+}
+
+std::string mqtt_response_json()
+{
+    const MqttConfig config = read_mqtt_config();
+    const MqttRuntimeSnapshot runtime = mqtt_runtime_snapshot();
+    const std::string mac_id = mqtt_device_mac_id();
+    const std::string device_id = "zigbee_mirror_" + mac_id;
+    const std::string base_topic = mqtt_effective_base_topic(config);
+    const int64_t now_us = esp_timer_get_time();
+    const uint64_t connected_ms = runtime.connected_at_us > 0 && now_us >= runtime.connected_at_us
+                                      ? static_cast<uint64_t>((now_us - runtime.connected_at_us) / 1000LL)
+                                      : 0;
+    const uint64_t published_ms = runtime.last_publish_at_us > 0
+                                      ? static_cast<uint64_t>(runtime.last_publish_at_us / 1000LL)
+                                      : 0;
+    std::string body = "{\"ok\":true,\"config\":" + mqtt_config_to_json(config, false) +
+                       ",\"status\":{\"state\":\"" + zigbee_mirror::json_escape(runtime.state) +
+                       "\",\"connected\":" + (runtime.connected ? "true" : "false") +
+                       ",\"lastError\":" + json_string_or_null(runtime.last_error) +
+                       ",\"reconnectCount\":" + std::to_string(runtime.reconnect_count) +
+                       ",\"publishCount\":" + std::to_string(runtime.publish_count) +
+                       ",\"connectedUptimeMs\":" + std::to_string(connected_ms) +
+                       ",\"lastPublishUptimeMs\":" + std::to_string(published_ms) +
+                       ",\"deviceId\":\"" + device_id +
+                       "\",\"effectiveBaseTopic\":\"" + zigbee_mirror::json_escape(base_topic) +
+                       "\",\"availabilityTopic\":\"" + zigbee_mirror::json_escape(base_topic + "/availability") +
+                       "\",\"stateTopic\":\"" + zigbee_mirror::json_escape(base_topic + "/state") +
+                       "\",\"eventsTopic\":\"" + zigbee_mirror::json_escape(base_topic + "/events") +
+                       "\",\"discoveryTopic\":\"" + zigbee_mirror::json_escape(
+                           config.discovery_prefix + "/device/" + device_id + "/config") + "\"}}";
+    return body;
+}
+
+esp_err_t mqtt_handler(httpd_req_t *req)
+{
+    if (require_api_auth(req, req->method != HTTP_GET) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    if (req->method == HTTP_GET) {
+        return send_json(req, mqtt_response_json().c_str());
+    }
+    if (req->method != HTTP_PUT) {
+        httpd_resp_send_err(req, HTTPD_405_METHOD_NOT_ALLOWED, "method not allowed");
+        return ESP_FAIL;
+    }
+
+    std::string body;
+    if (read_request_body(req, kMqttConfigJsonBodyLimit, &body) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    MqttConfig config = read_mqtt_config();
+    std::string error;
+    if (!apply_mqtt_config_json(body, &config, &error)) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, error.c_str());
+        return ESP_FAIL;
+    }
+    const esp_err_t err = save_mqtt_config(config);
+    if (err != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, esp_err_to_name(err));
+        return ESP_FAIL;
+    }
+    ESP_LOGI(kTag,
+             "MQTT config saved: enabled=%s host=%s port=%u tls=%s user=%s password=%s discovery=%s base=%s heartbeat=%lus",
+             config.enabled ? "true" : "false",
+             config.host.empty() ? "(empty)" : config.host.c_str(),
+             static_cast<unsigned>(config.port),
+             config.tls ? "true" : "false",
+             config.username.empty() ? "(empty)" : "(configured)",
+             config.password_configured ? "configured" : "missing",
+             config.discovery_prefix.c_str(),
+             config.base_topic.empty() ? "(automatic)" : config.base_topic.c_str(),
+             static_cast<unsigned long>(config.heartbeat_seconds));
+    mqtt_request_restart(config);
+    return send_json(req, mqtt_response_json().c_str());
+}
+
+void initialise_mqtt_runtime()
+{
+    if (g_mqtt.lock == nullptr) {
+        g_mqtt.lock = xSemaphoreCreateMutex();
+    }
+    if (g_h2_telemetry_lock == nullptr) {
+        g_h2_telemetry_lock = xSemaphoreCreateMutex();
+    }
+    if (g_mqtt.lock == nullptr || g_h2_telemetry_lock == nullptr) {
+        ESP_LOGE(kTag, "failed to create MQTT runtime mutexes");
+        return;
+    }
+    if (xTaskCreate(mqtt_manager_task,
+                    "mqtt_manager",
+                    kMqttManagerTaskStackSize,
+                    nullptr,
+                    tskIDLE_PRIORITY + 1,
+                    &g_mqtt.manager_task) != pdPASS) {
+        g_mqtt.manager_task = nullptr;
+        ESP_LOGE(kTag, "failed to start MQTT manager task");
+    }
+}
+
 void confirm_running_p4_firmware()
 {
     for (int attempt = 0; attempt < 50 && g_http_server == nullptr; ++attempt) {
@@ -9102,6 +10166,7 @@ httpd_handle_t start_http_server()
         !add_route("/api/auth/login", HTTP_POST, auth_login_handler) ||
         !add_route("/api/auth/logout", HTTP_POST, auth_logout_handler) ||
         !add_route("/api/network", static_cast<httpd_method_t>(HTTP_ANY), network_handler) ||
+        !add_route("/api/mqtt", static_cast<httpd_method_t>(HTTP_ANY), mqtt_handler) ||
         !add_route("/api/config", HTTP_GET, config_handler) ||
         !add_route("/api/config", HTTP_PUT, config_put_handler) ||
         !add_route("/api/config/backup", HTTP_GET, config_backup_handler) ||
@@ -9593,6 +10658,7 @@ extern "C" void app_main(void)
     if (eth_err != ESP_OK) {
         ESP_LOGE(kTag, "Ethernet is not running: %s", esp_err_to_name(eth_err));
     }
+    initialise_mqtt_runtime();
     start_http_server_supervisor();
 
     schedule_h2_endpoint_startup_sync();

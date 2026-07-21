@@ -30,6 +30,10 @@ const props = defineProps({
     type: Object,
     default: null,
   },
+  mqtt: {
+    type: Object,
+    default: null,
+  },
   usbDevices: {
     type: Object,
     default: null,
@@ -47,6 +51,10 @@ const props = defineProps({
     default: '',
   },
   networkStatusError: {
+    type: String,
+    default: '',
+  },
+  mqttError: {
     type: String,
     default: '',
   },
@@ -82,12 +90,14 @@ const payloads = computed(() => [
   { id: 'h2-link', title: t('diagnostics.payloads.h2Link'), value: props.h2Link },
   { id: 'h2-runtime', title: t('diagnostics.payloads.h2Runtime'), value: props.h2Status },
   { id: 'network', title: t('diagnostics.payloads.network'), value: props.networkStatus },
+  { id: 'mqtt', title: t('diagnostics.payloads.mqtt'), value: props.mqtt },
   { id: 'usb', title: t('diagnostics.payloads.usb'), value: props.usbDevices },
   { id: 'logs', title: t('diagnostics.payloads.logs'), value: props.p4Logs },
 ])
 const errors = computed(() => [
   { id: 'h2', title: t('diagnostics.errors.h2'), text: props.h2StatusError },
   { id: 'network', title: t('diagnostics.errors.network'), text: props.networkStatusError },
+  { id: 'mqtt', title: t('diagnostics.errors.mqtt'), text: props.mqttError },
   { id: 'usb', title: t('diagnostics.errors.usb'), text: props.usbDevicesError },
   { id: 'logs', title: t('diagnostics.errors.logs'), text: props.p4LogsError },
 ].filter((error) => error.text))
@@ -127,11 +137,13 @@ function downloadSnapshot() {
     h2Link: props.h2Link,
     h2Status: props.h2Status,
     networkStatus: props.networkStatus,
+    mqtt: props.mqtt,
     usbDevices: props.usbDevices,
     p4Logs: props.p4Logs,
     errors: {
       h2Status: props.h2StatusError || null,
       networkStatus: props.networkStatusError || null,
+      mqtt: props.mqttError || null,
       usbDevices: props.usbDevicesError || null,
       p4Logs: props.p4LogsError || null,
     },

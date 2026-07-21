@@ -23,6 +23,8 @@ endpoints also require the `X-CSRF-Token` value returned by setup/login/status.
 - `GET /api/h2/status`
 - `GET /api/network`
 - `PUT /api/network`
+- `GET /api/mqtt`
+- `PUT /api/mqtt`
 - `GET /api/p4/usb-mode`
 - `PUT /api/p4/usb-mode`
 - `GET /api/p4/usb/devices`
@@ -60,11 +62,13 @@ If `ha.token` is omitted, the stored token is preserved. Sending
 `{"ha":{"tokenConfigured":false}}` clears it.
 
 `GET /api/config/backup` returns a downloadable configuration archive with the
-bridge config, H2 link transport, and network config. Unlike `GET /api/config`,
+bridge config, H2 link transport, network config and MQTT config. Unlike the
+normal configuration endpoints,
 the backup includes secret material such as the Home Assistant token and custom
-CA certificate, so it should be treated as a private file. The web UI restore
-flow applies the backup through the normal `/api/config`, `/api/h2/link-config`,
-and `/api/network` save endpoints.
+CA certificates and the MQTT password, so it should be treated as a private
+file. The web UI restore flow applies the backup through the normal
+`/api/config`, `/api/h2/link-config`, `/api/network` and `/api/mqtt` save
+endpoints.
 
 `ha.connectAddress` is optional. When set, the P4 opens the TCP/TLS connection
 to that address instead of resolving the hostname from `ha.url`, but it still
@@ -225,6 +229,56 @@ new log entries; `Last-Event-ID` is also accepted as the resume sequence.
 
 `POST /api/p4/restart` schedules a P4 restart and returns
 `{"ok":true,"restart":true}` before closing the connection.
+
+`GET /api/mqtt` returns the redacted broker configuration, connection state,
+publish/connection counters and effective availability, state, event and
+discovery topics. `PUT /api/mqtt` accepts partial broker configuration and
+restarts the MQTT client asynchronously. The MQTT password and custom CA are
+write-only: omitting them preserves the stored value, while `null` or an empty
+string removes it. See [mqtt.md](mqtt.md) for the request shape, topic schema,
+discovered entities and TLS behavior.
+
+The response shape is:
+
+```json
+{
+  "ok": true,
+  "config": {
+    "enabled": true,
+    "host": "mqtt.local",
+    "port": 8883,
+    "tls": true,
+    "username": "zigbee-mirror",
+    "passwordConfigured": true,
+    "caCertConfigured": false,
+    "skipHostnameCheck": false,
+    "discoveryPrefix": "homeassistant",
+    "baseTopic": "",
+    "heartbeatSeconds": 60
+  },
+  "status": {
+    "state": "connected",
+    "connected": true,
+    "lastError": null,
+    "reconnectCount": 1,
+    "publishCount": 12,
+    "connectedUptimeMs": 42000,
+    "lastPublishUptimeMs": 123456,
+    "deviceId": "zigbee_mirror_aabbccddeeff",
+    "effectiveBaseTopic": "zigbee-mirror/aabbccddeeff",
+    "availabilityTopic": "zigbee-mirror/aabbccddeeff/availability",
+    "stateTopic": "zigbee-mirror/aabbccddeeff/state",
+    "eventsTopic": "zigbee-mirror/aabbccddeeff/events",
+    "discoveryTopic": "homeassistant/device/zigbee_mirror_aabbccddeeff/config"
+  }
+}
+```
+
+`connectedUptimeMs` is the duration of the current connection.
+`lastPublishUptimeMs` is the P4 monotonic uptime at the most recent successful
+enqueue. Runtime states currently include `disabled`, `waiting_network`,
+`connecting`, `connected`, `disconnected`, `error`, `restarting`, and
+`disabling`.
 
 ## Home Assistant
 

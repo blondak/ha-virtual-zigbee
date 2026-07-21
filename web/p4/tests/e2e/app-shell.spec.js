@@ -150,6 +150,35 @@ const apiPayloads = {
       restartRequired: false,
     },
   },
+  '/api/mqtt': {
+    ok: true,
+    config: {
+      enabled: false,
+      host: 'mqtt.local',
+      port: 1883,
+      tls: false,
+      username: 'zigbee-mirror',
+      passwordConfigured: true,
+      caCertConfigured: false,
+      skipHostnameCheck: false,
+      discoveryPrefix: 'homeassistant',
+      baseTopic: '',
+      heartbeatSeconds: 60,
+    },
+    status: {
+      state: 'disabled',
+      connected: false,
+      lastError: null,
+      reconnectCount: 0,
+      publishCount: 0,
+      deviceId: 'zigbee_mirror_aabbccddeeff',
+      effectiveBaseTopic: 'zigbee-mirror/aabbccddeeff',
+      availabilityTopic: 'zigbee-mirror/aabbccddeeff/availability',
+      stateTopic: 'zigbee-mirror/aabbccddeeff/state',
+      eventsTopic: 'zigbee-mirror/aabbccddeeff/events',
+      discoveryTopic: 'homeassistant/device/zigbee_mirror_aabbccddeeff/config',
+    },
+  },
   '/api/p4/usb/devices': {
     ok: true,
     devices: [],
@@ -245,6 +274,7 @@ test('navigation is grouped and keeps the existing hash routes', async ({ page }
     'Maintenance',
   ])
   await expect(navigation.getByRole('option', { name: 'Diagnostics' })).toHaveCount(0)
+  await expect(navigation.getByRole('option', { name: 'MQTT' })).toBeVisible()
 
   await navigation.getByRole('option', { name: 'Devices' }).click()
   await expect(page).toHaveURL(/#devices$/)
@@ -463,6 +493,142 @@ test('advanced network settings keep the existing static IPv4 payload', async ({
     },
     dns: { main: '1.1.1.1' },
   })
+})
+
+test('network refresh preserves an unsaved draft', async ({ page }, testInfo) => {
+  let networkRequests = 0
+  await page.route('**/api/network', async (route) => {
+    networkRequests += 1
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(apiPayloads['/api/network']),
+    })
+  })
+
+  await page.goto('/#network')
+  const hostnameField = page.getByLabel('Hostname')
+  await expect(hostnameField).toHaveValue('')
+  await hostnameField.fill('draft-bridge')
+
+  const requestsBeforeRefresh = networkRequests
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await expect.poll(() => networkRequests).toBeGreaterThan(requestsBeforeRefresh)
+  await expect(hostnameField).toHaveValue('draft-bridge')
+
+  if (testInfo.project.name.includes('mobile')) {
+    await page.getByRole('button', { name: 'Open menu' }).click()
+  }
+  await page.locator('.navigation-menu').getByRole('option', { name: 'Dashboard' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Unsaved changes' })
+  await expect(dialog).toContainText('Network')
+  await dialog.getByRole('button', { name: 'Stay on page' }).click()
+  await expect(hostnameField).toHaveValue('draft-bridge')
+})
+
+test('MQTT settings load automatically and save secrets write-only', async ({ page }) => {
+  let savedPayload = null
+  let csrfHeader = null
+  await page.route('**/api/mqtt', async (route) => {
+    if (route.request().method() === 'PUT') {
+      savedPayload = route.request().postDataJSON()
+      csrfHeader = route.request().headers()['x-csrf-token']
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          config: {
+            ...savedPayload,
+            passwordConfigured: Boolean(savedPayload.password),
+            caCertConfigured: Boolean(savedPayload.caCertPem),
+          },
+          status: {
+            ...apiPayloads['/api/mqtt'].status,
+            state: 'connecting',
+          },
+        }),
+      })
+      return
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(apiPayloads['/api/mqtt']),
+    })
+  })
+
+  await page.goto('/#mqtt')
+
+  await expect(page.getByRole('heading', { name: 'MQTT' })).toBeVisible()
+  await expect(page.getByLabel('Broker hostname or IP address')).toHaveValue('mqtt.local')
+  await expect(page.getByLabel('Password', { exact: true })).toHaveValue('')
+  await expect(page.getByText('A password is stored. Leave this field empty to keep it.')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
+
+  await page.getByLabel('Enable MQTT telemetry').check()
+  await page.getByLabel('Port').fill('1884')
+  await page.getByLabel('Password', { exact: true }).fill('new-secret')
+  await page.getByRole('button', { name: 'Advanced MQTT settings' }).click()
+  await page.getByLabel('Use TLS').check()
+  await page.getByLabel('Custom CA certificate (PEM)').fill('-----BEGIN CERTIFICATE-----\ntest-ca\n-----END CERTIFICATE-----')
+  await page.getByLabel('Skip TLS hostname verification').check()
+  await page.getByLabel('Base topic').fill('zigbee-mirror/test-bridge')
+  await page.getByRole('button', { name: 'Save and connect' }).click()
+
+  await expect.poll(() => savedPayload).toMatchObject({
+    enabled: true,
+    host: 'mqtt.local',
+    port: 1884,
+    password: 'new-secret',
+    tls: true,
+    caCertPem: '-----BEGIN CERTIFICATE-----\ntest-ca\n-----END CERTIFICATE-----',
+    skipHostnameCheck: true,
+    discoveryPrefix: 'homeassistant',
+    baseTopic: 'zigbee-mirror/test-bridge',
+  })
+  expect(csrfHeader).toBe('playwright-token')
+  await expect(page.locator('.v-snackbar')).toContainText('MQTT settings saved. Connecting to the broker.')
+})
+
+test('MQTT automatic refresh preserves an unsaved draft', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('zigbee-mirror-refresh-interval', '5000')
+  })
+
+  let mqttRequests = 0
+  await page.route('**/api/mqtt', async (route) => {
+    mqttRequests += 1
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ...apiPayloads['/api/mqtt'],
+        status: {
+          ...apiPayloads['/api/mqtt'].status,
+          publishCount: mqttRequests,
+        },
+      }),
+    })
+  })
+
+  await page.goto('/#mqtt')
+  const hostField = page.getByLabel('Broker hostname or IP address')
+  await expect(hostField).toHaveValue('mqtt.local')
+  await hostField.fill('draft-broker.local')
+
+  const requestsBeforeRefresh = mqttRequests
+  await expect.poll(() => mqttRequests, { timeout: 7000 }).toBeGreaterThan(requestsBeforeRefresh)
+  await expect(hostField).toHaveValue('draft-broker.local')
+
+  if (testInfo.project.name.includes('mobile')) {
+    await page.getByRole('button', { name: 'Open menu' }).click()
+  }
+  await page.locator('.navigation-menu').getByRole('option', { name: 'Dashboard' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Unsaved changes' })
+  await expect(dialog).toContainText('MQTT')
+  await dialog.getByRole('button', { name: 'Stay on page' }).click()
+  await expect(hostField).toHaveValue('draft-broker.local')
 })
 
 test('network save offers restart now or later when required', async ({ page }) => {
@@ -835,12 +1001,23 @@ test('configuration restore requires confirmation before replacing settings', as
   await page.getByRole('tab', { name: 'Configuration' }).click()
 
   let restoreRequests = 0
+  let restoredMqtt = null
   await page.route('**/api/config', async (route) => {
     if (route.request().method() === 'PUT') restoreRequests += 1
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify(apiPayloads['/api/config']),
+    })
+  })
+  await page.route('**/api/mqtt', async (route) => {
+    if (route.request().method() === 'PUT') {
+      restoredMqtt = route.request().postDataJSON()
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(apiPayloads['/api/mqtt']),
     })
   })
   await page.locator('.v-window-item--active input[type="file"]').setInputFiles({
@@ -853,6 +1030,16 @@ test('configuration restore requires confirmation before replacing settings', as
           ha: { url: 'https://homeassistant.local:8123' },
           mappings: [],
         },
+        mqtt: {
+          enabled: true,
+          host: 'mqtt.restore.local',
+          port: 8883,
+          tls: true,
+          password: 'restored-secret',
+          discoveryPrefix: 'homeassistant',
+          baseTopic: '',
+          heartbeatSeconds: 60,
+        },
       },
     })),
   })
@@ -863,6 +1050,11 @@ test('configuration restore requires confirmation before replacing settings', as
   expect(restoreRequests).toBe(0)
   await dialog.getByRole('button', { name: 'Restore configuration' }).click()
   await expect.poll(() => restoreRequests).toBe(1)
+  await expect.poll(() => restoredMqtt).toMatchObject({
+    enabled: true,
+    host: 'mqtt.restore.local',
+    password: 'restored-secret',
+  })
 })
 
 test('setup completes only after all guided checks pass', async ({ page }) => {

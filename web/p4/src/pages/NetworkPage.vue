@@ -63,6 +63,7 @@ const dnsFallback = ref('')
 const advancedPanel = ref(null)
 const restartDialogOpen = ref(false)
 const restartPromptPending = ref(false)
+const baselineConfig = ref('')
 
 const storedConfig = computed(() => props.networkConfig ?? {})
 const restartRequired = computed(() => Boolean(props.networkConfig?.restartRequired))
@@ -94,15 +95,11 @@ const staticIpv4Enabled = computed({
 })
 
 watch(
-  () => props.networkConfig,
-  resetNetworkState,
-  { immediate: true },
-)
-
-watch(
   () => props.saving,
   (saving, wasSaving) => {
-    if (!wasSaving || saving || !restartPromptPending.value) return
+    if (!wasSaving || saving) return
+    if (!props.saveError) resetNetworkState(props.networkConfig)
+    if (!restartPromptPending.value) return
     restartPromptPending.value = false
     if (!props.saveError && restartRequired.value) restartDialogOpen.value = true
   },
@@ -121,6 +118,7 @@ function resetNetworkState(value = props.networkConfig) {
   dnsBackup.value = dns.backup ?? ''
   dnsFallback.value = dns.fallback ?? ''
   advancedPanel.value = mode.value === 'static' || dnsMain.value || dnsBackup.value || dnsFallback.value ? 'advanced' : null
+  baselineConfig.value = comparableConfig(config)
 }
 
 function normalize(value) {
@@ -199,13 +197,32 @@ const localValidation = computed(() => (
   dnsBackupError.value ||
   dnsFallbackError.value
 ))
-const dirty = computed(() => comparableConfig(payloadFromState()) !== comparableConfig(storedConfig.value))
+const dirty = computed(() => comparableConfig(payloadFromState()) !== baselineConfig.value)
 
 const { discardChanges } = useUnsavedChanges({
   id: 'network',
   label: 'Network',
   isDirty: dirty,
   onDiscard: resetNetworkState,
+})
+
+let sourceInitialized = false
+watch(
+  () => props.networkConfig,
+  (value) => {
+    const incomingConfig = comparableConfig(value ?? {})
+    if (!sourceInitialized || (!dirty.value && incomingConfig !== baselineConfig.value)) {
+      resetNetworkState(value)
+    }
+    sourceInitialized = true
+  },
+  { immediate: true },
+)
+
+watch(dirty, (isDirty, wasDirty) => {
+  if (wasDirty && !isDirty && comparableConfig(storedConfig.value) !== baselineConfig.value) {
+    resetNetworkState(props.networkConfig)
+  }
 })
 
 function saveNetworkConfig() {

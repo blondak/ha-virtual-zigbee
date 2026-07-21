@@ -1,4 +1,4 @@
-import { Bug, Cable, LayoutDashboard, ListChecks, Network, Power, Upload, Waypoints } from '@lucide/vue'
+import { Bug, Cable, LayoutDashboard, ListChecks, Network, Power, RadioTower, Upload, Waypoints } from '@lucide/vue'
 
 const pages = {
   dashboard: {
@@ -35,6 +35,13 @@ const pages = {
     labelKey: 'navigation.network',
     route: '#network',
     icon: Network,
+  },
+  mqtt: {
+    id: 'mqtt',
+    label: 'MQTT',
+    labelKey: 'navigation.mqtt',
+    route: '#mqtt',
+    icon: RadioTower,
   },
   connections: {
     id: 'connections',
@@ -86,7 +93,7 @@ export function createNavigationItems({ setupRequired = false } = {}) {
       id: 'configuration',
       label: 'Configuration',
       labelKey: 'navigation.groups.configuration',
-      children: [page('mappings'), page('connections'), page('network')],
+      children: [page('mappings'), page('connections'), page('network'), page('mqtt')],
     },
     {
       id: 'maintenance',

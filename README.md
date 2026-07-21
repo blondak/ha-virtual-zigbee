@@ -26,6 +26,13 @@ This repository currently contains:
   firmware/configuration maintenance and diagnostics.
 - English and Czech UI, automatic/light/dark theme and configurable automatic
   status refresh.
+- Page-level lazy loading keeps the initial embedded Web UI bundle small.
+  Runtime refreshes preserve unsaved MQTT drafts, and explicit Network/MQTT
+  refresh actions do not replace edited form values.
+- Optional MQTT telemetry with TLS/authentication, Home Assistant device
+  discovery, retained availability and event-driven bridge diagnostics. MQTT
+  remains secondary to the direct Home Assistant integration and does not
+  duplicate mapped entities.
 - P4 to H2 runtime UART link with H2 OTA, endpoint config sync and H2-reported
   endpoint state monitoring.
 - H2 persists the latest endpoint config and P4 can resync it during status
@@ -132,6 +139,12 @@ npm ci
 npm run build
 npm run test:e2e
 ```
+
+The automatic refresh interval is configured in the user menu and pauses while
+the browser tab is hidden. Setup, Mappings, Network, MQTT and H2 transport
+forms participate in the shared unsaved-changes guard. MQTT runtime telemetry
+continues to refresh while its configuration draft is being edited; use the
+form's **Discard** action to reload the latest stored values deliberately.
 
 For local UI development against a physical P4:
 
@@ -256,6 +269,22 @@ marker ensures that beta and stable builds of the same planned version are
 valid upgrades. CI release builds use the exact stable or beta release version.
 The P4 API also exposes the full local ISO
 timestamp in `/api/health` and `/api/ota/status`.
+
+## MQTT telemetry
+
+The MQTT page uses MQTT 3.1.1 and can publish one diagnostic Home Assistant
+device containing P4, Home Assistant, H2, Zigbee, synchronization, update,
+version, uptime and count entities. The broker connection supports
+username/password authentication,
+TLS with the built-in public CA bundle or a custom CA, a configurable discovery
+prefix and a configurable heartbeat. Broker passwords and custom CA material
+are write-only in normal API responses.
+
+This channel is observability-only: mapped `switch`, `light`, `sensor` and
+`binary_sensor` entities are not recreated over MQTT, and MQTT command topics
+are not accepted. Direct Home Assistant REST/WebSocket communication remains
+the source of control and confirmed state. Topic layout, discovery entities,
+payload examples and setup instructions are in [docs/mqtt.md](docs/mqtt.md).
 
 The P4 build runs `web/p4` through Vite before compiling firmware, converts the
 generated `dist/` files into C++ assets, and embeds them into the app image.

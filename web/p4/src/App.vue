@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppSnackbar from './components/AppSnackbar.vue'
 import UnsavedChangesDialog from './components/UnsavedChangesDialog.vue'
@@ -8,15 +8,17 @@ import { uiModeRank, usePreferences } from './composables/usePreferences'
 import { useSnackbar } from './composables/useSnackbar'
 import { useUnsavedChangesGuard } from './composables/useUnsavedChanges'
 import { createNavigationItems, findNavigationItem, flattenNavigationItems } from './navigation'
-import DeviceStatePage from './pages/DeviceStatePage.vue'
-import DiagnosticsPage from './pages/DiagnosticsPage.vue'
 import FirmwareUpdateNotice from './components/FirmwareUpdateNotice.vue'
-import FirmwarePage from './pages/FirmwarePage.vue'
-import H2ConnectionPage from './pages/H2ConnectionPage.vue'
-import MappingsPage from './pages/MappingsPage.vue'
-import NetworkPage from './pages/NetworkPage.vue'
-import OverviewPage from './pages/OverviewPage.vue'
-import SetupPage from './pages/SetupPage.vue'
+
+const DeviceStatePage = defineAsyncComponent(() => import('./pages/DeviceStatePage.vue'))
+const DiagnosticsPage = defineAsyncComponent(() => import('./pages/DiagnosticsPage.vue'))
+const FirmwarePage = defineAsyncComponent(() => import('./pages/FirmwarePage.vue'))
+const H2ConnectionPage = defineAsyncComponent(() => import('./pages/H2ConnectionPage.vue'))
+const MappingsPage = defineAsyncComponent(() => import('./pages/MappingsPage.vue'))
+const MqttPage = defineAsyncComponent(() => import('./pages/MqttPage.vue'))
+const NetworkPage = defineAsyncComponent(() => import('./pages/NetworkPage.vue'))
+const OverviewPage = defineAsyncComponent(() => import('./pages/OverviewPage.vue'))
+const SetupPage = defineAsyncComponent(() => import('./pages/SetupPage.vue'))
 
 const {
   theme,
@@ -41,6 +43,7 @@ const h2Status = ref(null)
 const deviceStates = ref(null)
 const networkConfig = ref(null)
 const networkStatus = ref(null)
+const mqtt = ref(null)
 const usbDevices = ref(null)
 const p4Logs = ref(null)
 const error = ref('')
@@ -116,6 +119,11 @@ const networkConfigSaveError = ref('')
 const networkConfigSaveMessage = ref('')
 const networkStatusError = ref('')
 const networkStatusLoading = ref(false)
+const mqttLoading = ref(false)
+const mqttSaving = ref(false)
+const mqttLoadError = ref('')
+const mqttSaveError = ref('')
+const mqttSaveMessage = ref('')
 const loading = ref(false)
 const authReady = ref(false)
 const authLoading = ref(false)
@@ -168,6 +176,7 @@ watch([
   p4RestartMessage,
   h2RestartMessage,
   networkConfigSaveMessage,
+  mqttSaveMessage,
 ], (messages, previousMessages = []) => {
   messages.forEach((message, index) => {
     if (message && message !== previousMessages[index]) {
@@ -399,7 +408,7 @@ async function load() {
     ota.value = await readJson(otaResponse, 'OTA status')
     h2Link.value = await readJson(h2LinkResponse, 'H2 link')
     rememberFirmwareVersion(nextHealth)
-    const followUpRequests = [fetchUsbDevices(), fetchH2Status(), fetchNetwork(), refreshOnlineUpdate()]
+    const followUpRequests = [fetchUsbDevices(), fetchH2Status(), fetchNetwork(), fetchMqtt(), refreshOnlineUpdate()]
     if (activePage.value === 'devices') {
       followUpRequests.push(fetchDeviceStates())
     }
@@ -801,6 +810,43 @@ async function refreshNetwork() {
   await fetchNetwork()
 }
 
+async function fetchMqtt({ silent = false } = {}) {
+  mqttLoadError.value = ''
+  if (!silent) mqttLoading.value = true
+
+  try {
+    const response = await apiFetch('/api/mqtt', { cache: 'no-store' })
+    mqtt.value = await readJson(response, 'MQTT')
+  } catch (err) {
+    mqttLoadError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    mqttLoading.value = false
+  }
+}
+
+async function saveMqtt(payload) {
+  if (mqttSaving.value) return
+
+  mqttSaveError.value = ''
+  mqttSaveMessage.value = ''
+  mqttSaving.value = true
+  try {
+    const response = await apiFetch('/api/mqtt', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    mqtt.value = await readJson(response, 'MQTT configuration save')
+    mqttSaveMessage.value = payload.enabled
+      ? t('mqtt.messages.savedAndConnecting')
+      : t('mqtt.messages.savedDisabled')
+  } catch (err) {
+    mqttSaveError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    mqttSaving.value = false
+  }
+}
+
 async function checkFirmwareVersion() {
   if (!authAuthenticated.value) {
     return
@@ -986,7 +1032,8 @@ function normalizeBackupSections(payload) {
     payload.schemaVersion ||
     payload.config.bridge ||
     payload.config.h2Link ||
-    payload.config.network
+    payload.config.network ||
+    payload.config.mqtt
   )
     ? payload.config
     : payload?.config ?? payload
@@ -998,8 +1045,9 @@ function normalizeBackupSections(payload) {
   const network = root?.network ?? root?.networkConfig?.config ?? (
     root?.mode || root?.ipv4 || root?.dns ? root : null
   )
+  const mqttConfig = root?.mqtt ?? null
 
-  return { bridge, h2Link, network }
+  return { bridge, h2Link, network, mqtt: mqttConfig }
 }
 
 async function putJson(url, payload, label) {
@@ -1027,10 +1075,10 @@ async function restoreConfigBackup(file) {
   try {
     const text = await file.text()
     const payload = JSON.parse(text)
-    const { bridge, h2Link: h2LinkConfig, network } = normalizeBackupSections(payload)
+    const { bridge, h2Link: h2LinkConfig, network, mqtt: mqttConfig } = normalizeBackupSections(payload)
     const applied = []
 
-    if (!bridge && !h2LinkConfig?.transport && !network) {
+    if (!bridge && !h2LinkConfig?.transport && !network && !mqttConfig) {
       throw new Error('Backup file does not contain a supported P4 configuration.')
     }
 
@@ -1050,7 +1098,12 @@ async function restoreConfigBackup(file) {
       applied.push('network')
     }
 
-    await Promise.all([fetchH2Status(), fetchNetwork(), checkFirmwareVersion()])
+    if (mqttConfig) {
+      mqtt.value = await putJson('/api/mqtt', mqttConfig, 'MQTT configuration restore')
+      applied.push('MQTT')
+    }
+
+    await Promise.all([fetchH2Status(), fetchNetwork(), fetchMqtt(), checkFirmwareVersion()])
     if (activePage.value === 'devices') {
       await fetchDeviceStates()
     }
@@ -1537,6 +1590,9 @@ async function refreshRuntimeState() {
     if (activePage.value === 'connections' || activePage.value === 'diagnostics') {
       requests.push(fetchUsbDevices({ silent: true }))
     }
+    if (activePage.value === 'mqtt') {
+      requests.push(fetchMqtt({ silent: true }))
+    }
     if (activePage.value === 'diagnostics' && !p4LogsStreaming.value) {
       requests.push(fetchP4Logs({ silent: true }))
     }
@@ -1609,6 +1665,10 @@ function setActivePage(id) {
 
   if (item.id === 'devices') {
     fetchDeviceStates()
+  }
+
+  if (item.id === 'mqtt') {
+    fetchMqtt()
   }
 
   if (item.id === 'diagnostics') {
@@ -1887,6 +1947,17 @@ onBeforeUnmount(() => {
       @refresh="refreshNetwork"
     />
 
+    <MqttPage
+      v-else-if="currentPage.id === 'mqtt'"
+      :mqtt="mqtt"
+      :loading="mqttLoading"
+      :saving="mqttSaving"
+      :load-error="mqttLoadError"
+      :save-error="mqttSaveError"
+      @save="saveMqtt"
+      @refresh="fetchMqtt"
+    />
+
     <FirmwarePage
       v-else-if="currentPage.id === 'firmware'"
       :ota="ota"
@@ -1964,11 +2035,13 @@ onBeforeUnmount(() => {
       :h2-link="h2Link"
       :h2-status="h2Status"
       :network-status="networkStatus"
+      :mqtt="mqtt"
       :usb-devices="usbDevices"
       :p4-logs="p4Logs"
       :loading="loading"
       :h2-status-error="h2StatusError"
       :network-status-error="networkStatusError"
+      :mqtt-error="mqttLoadError"
       :usb-devices-error="usbDevicesError"
       :p4-logs-error="p4LogsError"
       :p4-logs-loading="p4LogsLoading"
