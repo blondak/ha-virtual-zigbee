@@ -605,6 +605,9 @@ void test_update_manifests()
            "stable release sorts after prerelease");
     expect(compare_firmware_versions("0.4.0-beta.143", "0.4.0-beta.142") > 0,
            "numeric beta build versions sort numerically");
+    expect(compare_firmware_versions("0.4.0-beta.1+g7ac38f1",
+                                     "0.4.0-0.local+20260721.080000") > 0,
+           "beta release sorts after a local build of the same planned version");
     expect(compare_firmware_versions("0.10.0", "0.9.9") > 0,
            "semantic core versions sort numerically");
     expect(!update_version_is_newer("0.4.0+other-build", "0.4.0+current-build"),

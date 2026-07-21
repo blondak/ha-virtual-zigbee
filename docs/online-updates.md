@@ -16,7 +16,7 @@ https://blondak.github.io/ha-virtual-zigbee/updates/beta.json
 The workflow is defined in
 `.github/workflows/firmware-releases.yml`. Beta releases are named
 `beta-<short-sha>` and the newest 15 are retained. Stable releases keep the
-source tag name, for example `v0.2.0`.
+source tag name, for example `v0.2.1`.
 
 ## One-time repository setup
 
@@ -45,13 +45,17 @@ The public key compiled into P4 is
 
 Push to `main` to publish a beta build. The beta base version comes from the
 root `VERSION` file and should be moved to the next planned release before beta
-testing starts.
+testing starts. Local builds use `<VERSION>-0.local+YYYYMMDD.HHMMSS`, which has
+lower SemVer precedence than alpha, beta, release-candidate and stable builds
+of the same base version. After publishing a stable tag, bump `VERSION` before
+the next push to `main`; otherwise that beta would correctly be treated as a
+downgrade from the stable release.
 
 Publish stable firmware with an annotated or signed tag:
 
 ```sh
-git tag -s v0.2.0 -m "Zigbee Mirror 0.2.0"
-git push origin v0.2.0
+git tag -s v0.2.1 -m "Zigbee Mirror 0.2.1"
+git push origin v0.2.1
 ```
 
 The stable tag is authoritative for the stable firmware version. The workflow

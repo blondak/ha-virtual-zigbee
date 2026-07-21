@@ -8717,10 +8717,17 @@ bool install_online_update(std::string *error)
 
     const std::string current_p4 = esp_app_get_description()->version;
     const std::string current_h2 = query_current_h2_version(5000);
-    if (zigbee_mirror::compare_firmware_versions(state.manifest.p4.version, current_p4) < 0 ||
-        (!current_h2.empty() &&
-         zigbee_mirror::compare_firmware_versions(state.manifest.h2.version, current_h2) < 0)) {
-        set_error(error, "the signed manifest would downgrade a firmware component");
+    if (zigbee_mirror::compare_firmware_versions(state.manifest.p4.version, current_p4) < 0) {
+        set_error(error,
+                  "signed P4 version " + state.manifest.p4.version +
+                      " is older than current P4 version " + current_p4);
+        return false;
+    }
+    if (!current_h2.empty() &&
+        zigbee_mirror::compare_firmware_versions(state.manifest.h2.version, current_h2) < 0) {
+        set_error(error,
+                  "signed H2 version " + state.manifest.h2.version +
+                      " is older than current H2 version " + current_h2);
         return false;
     }
 

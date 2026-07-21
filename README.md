@@ -251,8 +251,10 @@ physical H2 still has an older partition table and cannot be fixed by H2 OTA
 alone.
 
 Each local firmware build embeds build metadata. The ESP-IDF app version uses
-the format `0.2.0+YYYYMMDD.HHMMSS`; CI release builds use the exact stable or
-beta release version. The P4 API also exposes the full local ISO
+the format `<VERSION>-0.local+YYYYMMDD.HHMMSS`; the low `0.local` prerelease
+marker ensures that beta and stable builds of the same planned version are
+valid upgrades. CI release builds use the exact stable or beta release version.
+The P4 API also exposes the full local ISO
 timestamp in `/api/health` and `/api/ota/status`.
 
 The P4 build runs `web/p4` through Vite before compiling firmware, converts the

@@ -26,7 +26,7 @@ build_date = now.strftime("%Y-%m-%d")
 build_time = now.strftime("%H:%M:%S")
 build_compact = now.strftime("%Y%m%d.%H%M%S")
 build_timestamp = now.isoformat(timespec="seconds")
-full_version = os.environ.get("ZM_FIRMWARE_VERSION", "").strip() or f"{base_version}+{build_compact}"
+full_version = os.environ.get("ZM_FIRMWARE_VERSION", "").strip() or f"{base_version}-0.local+{build_compact}"
 
 (project_dir / "version.txt").write_text(full_version + "\n", encoding="utf-8")
 
