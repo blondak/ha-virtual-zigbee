@@ -435,6 +435,7 @@ export default {
     actions: {
       checkUpdates: 'Zkontrolovat aktualizace',
       installUpdate: 'Nainstalovat aktualizaci',
+      forceInstall: 'Vynutit instalaci',
       uploadP4: 'Nahrát do P4',
       uploadH2: 'Flashovat H2',
       downloadBackup: 'Stáhnout zálohu',
@@ -464,6 +465,11 @@ export default {
         title: 'Nainstalovat podepsanou aktualizaci firmwaru?',
         text: 'Bude nainstalována verze {version}. Nejprve se aktualizuje a ověří H2, poté P4.',
         impact: 'Zigbee i webové rozhraní budou dočasně nedostupné. Během instalace neodpojujte napájení.',
+      },
+      forceDialog: {
+        title: 'Vynutit instalaci podepsaného firmwaru?',
+        text: 'Verze {version} bude nainstalována do H2 i P4, i když je stejná nebo starší než nainstalovaná verze.',
+        impact: 'Tato akce může provést downgrade a je určena pouze pro obnovu nebo testování. Kontrola podpisu a integrity image zůstává aktivní.',
       },
     },
     technical: {

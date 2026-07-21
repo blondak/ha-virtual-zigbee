@@ -435,6 +435,7 @@ export default {
     actions: {
       checkUpdates: 'Check for updates',
       installUpdate: 'Install update',
+      forceInstall: 'Force install',
       uploadP4: 'Upload to P4',
       uploadH2: 'Flash H2',
       downloadBackup: 'Download backup',
@@ -464,6 +465,11 @@ export default {
         title: 'Install signed firmware update?',
         text: 'Version {version} will be installed. H2 is updated and verified first, followed by P4.',
         impact: 'Zigbee and the web interface will be temporarily unavailable. Do not disconnect power during installation.',
+      },
+      forceDialog: {
+        title: 'Force install signed firmware?',
+        text: 'Version {version} will be installed on both H2 and P4 even if it is the same as or older than the installed version.',
+        impact: 'This may downgrade firmware and should be used only for recovery or testing. Signature and image integrity checks remain enforced.',
       },
     },
     technical: {

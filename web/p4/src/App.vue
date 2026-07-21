@@ -1491,13 +1491,15 @@ async function saveOnlineUpdateSettings(settings) {
   }
 }
 
-async function runOnlineUpdateAction(action) {
+async function runOnlineUpdateAction(action, options = {}) {
   onlineUpdateActionError.value = ''
   try {
+    const payload = { action }
+    if (action === 'install' && options?.force === true) payload.force = true
     const response = await apiFetch('/api/update', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action }),
+      body: JSON.stringify(payload),
     })
     onlineUpdate.value = await readJson(response, 'Online update action')
     scheduleOnlineUpdatePoll()
@@ -1916,7 +1918,7 @@ onBeforeUnmount(() => {
       @restore="restoreConfigBackup"
       @online-settings="saveOnlineUpdateSettings"
       @online-check="runOnlineUpdateAction('check')"
-      @online-install="runOnlineUpdateAction('install')"
+      @online-install="runOnlineUpdateAction('install', $event)"
     />
 
     <H2ConnectionPage

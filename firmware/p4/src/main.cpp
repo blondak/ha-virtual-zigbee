@@ -8705,7 +8705,7 @@ bool check_online_updates(std::string *error)
     return true;
 }
 
-bool install_online_update(std::string *error)
+bool install_online_update(bool force, std::string *error)
 {
     OnlineUpdateRuntime state = online_update_snapshot();
     if (!state.has_manifest) {
@@ -8717,13 +8717,13 @@ bool install_online_update(std::string *error)
 
     const std::string current_p4 = esp_app_get_description()->version;
     const std::string current_h2 = query_current_h2_version(5000);
-    if (zigbee_mirror::compare_firmware_versions(state.manifest.p4.version, current_p4) < 0) {
+    if (!force && zigbee_mirror::compare_firmware_versions(state.manifest.p4.version, current_p4) < 0) {
         set_error(error,
                   "signed P4 version " + state.manifest.p4.version +
                       " is older than current P4 version " + current_p4);
         return false;
     }
-    if (!current_h2.empty() &&
+    if (!force && !current_h2.empty() &&
         zigbee_mirror::compare_firmware_versions(state.manifest.h2.version, current_h2) < 0) {
         set_error(error,
                   "signed H2 version " + state.manifest.h2.version +
@@ -8731,8 +8731,8 @@ bool install_online_update(std::string *error)
         return false;
     }
 
-    const bool update_h2 = current_h2 != state.manifest.h2.version;
-    const bool update_p4 = current_p4 != state.manifest.p4.version;
+    const bool update_h2 = force || current_h2 != state.manifest.h2.version;
+    const bool update_p4 = force || current_p4 != state.manifest.p4.version;
     if (update_h2) {
         online_update_set_phase("installing_h2", "Downloading and installing H2 firmware", 0, state.manifest.h2.size);
         if (install_h2_online_artifact(state.manifest.h2, error) != ESP_OK) {
@@ -8769,18 +8769,20 @@ bool install_online_update(std::string *error)
 enum class OnlineUpdateTaskAction : uintptr_t {
     Check = 1,
     Install = 2,
+    ForceInstall = 3,
 };
 
 void online_update_operation_task(void *arg)
 {
     const auto action = static_cast<OnlineUpdateTaskAction>(reinterpret_cast<uintptr_t>(arg));
+    const bool install = action != OnlineUpdateTaskAction::Check;
     std::string error;
-    const bool ok = action == OnlineUpdateTaskAction::Install
-                        ? install_online_update(&error)
+    const bool ok = install
+                        ? install_online_update(action == OnlineUpdateTaskAction::ForceInstall, &error)
                         : check_online_updates(&error);
     if (!ok) {
         ESP_LOGE(kTag, "online update %s failed: %s",
-                 action == OnlineUpdateTaskAction::Install ? "install" : "check",
+                 install ? "install" : "check",
                  error.c_str());
         online_update_fail(error.empty() ? "online update failed" : error);
     } else if (action == OnlineUpdateTaskAction::Check) {
@@ -8808,8 +8810,14 @@ bool start_online_update_operation(OnlineUpdateTaskAction action, std::string *e
             return false;
         }
         g_online_update.busy = true;
-        g_online_update.operation = action == OnlineUpdateTaskAction::Install ? "install" : "check";
-        g_online_update.phase = action == OnlineUpdateTaskAction::Install ? "preparing" : "checking";
+        if (action == OnlineUpdateTaskAction::Check) {
+            g_online_update.operation = "check";
+        } else if (action == OnlineUpdateTaskAction::ForceInstall) {
+            g_online_update.operation = "force_install";
+        } else {
+            g_online_update.operation = "install";
+        }
+        g_online_update.phase = action == OnlineUpdateTaskAction::Check ? "checking" : "preparing";
         g_online_update.progress = 0;
         g_online_update.bytes_received = 0;
         g_online_update.bytes_total = 0;
@@ -8930,15 +8938,23 @@ esp_err_t online_update_handler(httpd_req_t *req)
 
     if (req->method == HTTP_POST) {
         const cJSON *action_value = cJSON_GetObjectItemCaseSensitive(root, "action");
+        const cJSON *force_value = cJSON_GetObjectItemCaseSensitive(root, "force");
         const std::string action = cJSON_IsString(action_value) && action_value->valuestring != nullptr
                                        ? action_value->valuestring
                                        : "";
+        const bool force_present = force_value != nullptr;
+        const bool force = cJSON_IsTrue(force_value);
+        const bool force_valid = !force_present || cJSON_IsBool(force_value);
         cJSON_Delete(root);
+        if (!force_valid || (force_present && action != "install")) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "force must be a boolean used only with install");
+            return ESP_FAIL;
+        }
         OnlineUpdateTaskAction task_action;
         if (action == "check") {
             task_action = OnlineUpdateTaskAction::Check;
         } else if (action == "install") {
-            task_action = OnlineUpdateTaskAction::Install;
+            task_action = force ? OnlineUpdateTaskAction::ForceInstall : OnlineUpdateTaskAction::Install;
         } else {
             httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "action must be check or install");
             return ESP_FAIL;

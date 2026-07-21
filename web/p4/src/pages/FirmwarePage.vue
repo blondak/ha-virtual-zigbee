@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArchiveRestore, CloudDownload, Cpu, Download, Radio, RefreshCw, Upload } from '@lucide/vue'
+import { ArchiveRestore, CloudDownload, Cpu, Download, Radio, RefreshCw, RotateCcw, Upload } from '@lucide/vue'
 import JsonBlock from '../components/ui/JsonBlock.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import { toneColor } from '../utils/vuetifyTone'
@@ -102,7 +102,7 @@ const emit = defineEmits({
   restore: (file) => typeof File === 'undefined' || file instanceof File,
   onlineSettings: (settings) => Boolean(settings?.channel) && typeof settings?.automaticChecks === 'boolean',
   onlineCheck: null,
-  onlineInstall: null,
+  onlineInstall: (options) => typeof options?.force === 'boolean',
 })
 
 const { t } = useI18n({ useScope: 'global' })
@@ -110,6 +110,7 @@ const activeTab = ref('online')
 const updateChannel = ref('stable')
 const automaticChecks = ref(true)
 const onlineInstallDialogOpen = ref(false)
+const onlineInstallForced = ref(false)
 const uploadDialogOpen = ref(false)
 const uploadTarget = ref('')
 const restoreFile = ref(null)
@@ -341,9 +342,20 @@ function saveOnlineSettings() {
   })
 }
 
-function confirmOnlineInstall() {
+function openOnlineInstallConfirmation(force = false) {
+  onlineInstallForced.value = force
+  onlineInstallDialogOpen.value = true
+}
+
+function closeOnlineInstallConfirmation() {
   onlineInstallDialogOpen.value = false
-  emit('onlineInstall')
+  onlineInstallForced.value = false
+}
+
+function confirmOnlineInstall() {
+  const force = onlineInstallForced.value
+  closeOnlineInstallConfirmation()
+  emit('onlineInstall', { force })
 }
 
 function formatDuration(value, roundUp = false) {
@@ -486,13 +498,24 @@ function formatBytesPerSecond(value) {
             <v-alert v-else-if="!onlineInstallSupported" class="mt-5" type="warning" variant="tonal" :text="onlineUpdate?.installBlocker || t('firmware.online.transportRequired')" />
             <v-alert v-else-if="onlineUpdate?.message && !onlineUpdateBusy" class="mt-5" type="success" variant="tonal" :text="onlineUpdate.message" />
 
-            <div class="d-flex justify-end mt-5">
+            <div class="d-flex justify-end flex-wrap ga-2 mt-5">
+              <v-btn
+                v-if="advancedMode && availableUpdate"
+                color="warning"
+                variant="outlined"
+                :disabled="onlineUpdateBusy || !onlineInstallSupported"
+                :loading="onlineUpdateBusy && onlineUpdate?.operation === 'force_install'"
+                @click="openOnlineInstallConfirmation(true)"
+              >
+                <template #prepend><RotateCcw :size="17" /></template>
+                {{ t('firmware.actions.forceInstall') }}
+              </v-btn>
               <v-btn
                 color="primary"
                 variant="flat"
                 :disabled="!onlineUpdateAvailable || onlineUpdateBusy || !onlineInstallSupported"
                 :loading="onlineUpdateBusy && onlineUpdate?.operation === 'install'"
-                @click="onlineInstallDialogOpen = true"
+                @click="openOnlineInstallConfirmation(false)"
               >
                 <template #prepend><CloudDownload :size="17" /></template>
                 {{ t('firmware.actions.installUpdate') }}
@@ -693,15 +716,24 @@ function formatBytesPerSecond(value) {
 
     <v-dialog v-model="onlineInstallDialogOpen" max-width="560" aria-labelledby="firmware-online-dialog-title">
       <v-card>
-        <v-card-title id="firmware-online-dialog-title">{{ t('firmware.online.installDialog.title') }}</v-card-title>
+        <v-card-title id="firmware-online-dialog-title">
+          {{ t(onlineInstallForced ? 'firmware.online.forceDialog.title' : 'firmware.online.installDialog.title') }}
+        </v-card-title>
         <v-card-text>
-          <p>{{ t('firmware.online.installDialog.text', { version: availableUpdate?.bundleVersion || '-' }) }}</p>
-          <v-alert class="mt-4" type="warning" variant="tonal" :text="t('firmware.online.installDialog.impact')" />
+          <p>{{ t(onlineInstallForced ? 'firmware.online.forceDialog.text' : 'firmware.online.installDialog.text', { version: availableUpdate?.bundleVersion || '-' }) }}</p>
+          <v-alert
+            class="mt-4"
+            type="warning"
+            variant="tonal"
+            :text="t(onlineInstallForced ? 'firmware.online.forceDialog.impact' : 'firmware.online.installDialog.impact')"
+          />
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" @click="onlineInstallDialogOpen = false">{{ t('firmware.actions.cancel') }}</v-btn>
-          <v-btn color="primary" variant="flat" @click="confirmOnlineInstall">{{ t('firmware.actions.installUpdate') }}</v-btn>
+          <v-btn variant="text" @click="closeOnlineInstallConfirmation">{{ t('firmware.actions.cancel') }}</v-btn>
+          <v-btn :color="onlineInstallForced ? 'warning' : 'primary'" variant="flat" @click="confirmOnlineInstall">
+            {{ t(onlineInstallForced ? 'firmware.actions.forceInstall' : 'firmware.actions.installUpdate') }}
+          </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>

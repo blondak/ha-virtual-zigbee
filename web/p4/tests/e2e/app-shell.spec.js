@@ -708,6 +708,7 @@ test('signed online update keeps channel settings and installation behind confir
   await page.goto('/#firmware')
   await expect(page.getByRole('heading', { name: 'Signed online updates' })).toBeVisible()
   await expect(page.getByText('Signed stable test release.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Force install', exact: true })).toHaveCount(0)
 
   await page.getByLabel('Release channel').locator('..').click()
   await page.getByRole('option', { name: 'Beta' }).click()
@@ -721,6 +722,46 @@ test('signed online update keeps channel settings and installation behind confir
   expect(requests.some(({ method, body }) => method === 'POST' && body?.action === 'install')).toBe(false)
   await dialog.getByRole('button', { name: 'Install update' }).click()
   await expect.poll(() => requests.some(({ method, body }) => method === 'POST' && body?.action === 'install')).toBe(true)
+})
+
+test('advanced firmware mode confirms a forced signed installation', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('zigbee-mirror-ui-mode', 'advanced')
+  })
+
+  const requests = []
+  const updateState = structuredClone(apiPayloads['/api/update'])
+  updateState.current = { p4: '0.3.0', h2: '0.3.0' }
+  updateState.available = {
+    ...updateState.available,
+    p4: { ...updateState.available.p4, updateAvailable: false },
+    h2: { ...updateState.available.h2, updateAvailable: false },
+  }
+  updateState.message = 'P4 and H2 are up to date'
+
+  await page.route('**/api/update', async (route) => {
+    const request = route.request()
+    requests.push({ method: request.method(), body: request.postDataJSON?.() ?? null })
+    await route.fulfill({
+      status: request.method() === 'POST' ? 202 : 200,
+      contentType: 'application/json',
+      body: JSON.stringify(updateState),
+    })
+  })
+
+  await page.goto('/#firmware')
+  await expect(page.getByRole('button', { name: 'Install update', exact: true })).toBeDisabled()
+  await page.getByRole('button', { name: 'Force install', exact: true }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'Force install signed firmware?' })
+  await expect(dialog).toContainText('0.2.0')
+  await expect(dialog).toContainText('same as or older')
+  expect(requests.some(({ method, body }) => method === 'POST' && body?.force === true)).toBe(false)
+
+  await dialog.getByRole('button', { name: 'Force install', exact: true }).click()
+  await expect.poll(() => requests.some(({ method, body }) => (
+    method === 'POST' && body?.action === 'install' && body?.force === true
+  ))).toBe(true)
 })
 
 test('P4 firmware presents missing OTA metadata as a running application', async ({ page }) => {

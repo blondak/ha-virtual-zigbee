@@ -500,8 +500,17 @@ or:
 { "action": "install" }
 ```
 
+An authenticated recovery client may explicitly reinstall or downgrade both
+components to the currently verified manifest version:
+
+```json
+{ "action": "install", "force": true }
+```
+
 Only one operation may run at a time. The client polls `GET /api/update` while
 `busy` is true. Installation verifies the ECDSA-signed manifest and streams
 each artifact with signed size and SHA-256 checks. H2 is installed first and
 must restart with the target version before P4 is written and restarted.
-Online H2 installation currently requires the `uart_gpio` transport.
+Forced installation bypasses only version ordering and reinstalls both H2 and
+P4; it does not bypass signature, channel, HTTPS, size, hash or target health
+checks. Online H2 installation currently requires the `uart_gpio` transport.

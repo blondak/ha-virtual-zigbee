@@ -78,6 +78,11 @@ rejects an invalid signature, a channel mismatch, non-HTTPS URLs, unsupported
 schema/protocol versions, mismatched component versions and downgrade attempts.
 Every image is SHA-256 checked while it is streamed to its OTA target.
 
+Advanced/Debug UI mode exposes an explicit forced installation for recovery
+and testing. It may reinstall or downgrade both components to the selected
+signed manifest, but all signature, channel, transport, size, SHA-256 and
+post-boot health checks remain mandatory.
+
 Release tooling can be tested locally without building firmware:
 
 ```sh
