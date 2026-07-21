@@ -213,6 +213,7 @@ test('navigation is grouped and keeps the existing hash routes', async ({ page }
 
   const navigation = page.locator('.navigation-menu')
   await expect(navigation.getByText('Run setup again', { exact: true })).toBeVisible()
+  await expect(navigation.locator('.v-badge__badge:visible')).toHaveCount(0)
   await expect.poll(() => navigation.locator('.v-list-subheader').allTextContents()).toEqual([
     'Operations',
     'Configuration',
@@ -254,6 +255,7 @@ test('required setup is promoted above normal navigation', async ({ page }, test
   const navigation = page.locator('.navigation-menu')
   await expect(navigation.locator('.v-list-subheader').first()).toHaveText('Getting started')
   await expect(navigation.getByRole('option', { name: /Setup Required/ })).toBeVisible()
+  await expect(navigation.locator('.v-badge__badge:visible')).toHaveCount(1)
   await expect(navigation.getByText('Run setup again', { exact: true })).toHaveCount(0)
 })
 

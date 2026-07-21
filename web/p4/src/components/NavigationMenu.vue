@@ -44,7 +44,7 @@ function itemLabel(item) {
           @click="$emit('navigate', item.id)"
         >
           <template #prepend>
-            <v-badge :model-value="item.attention" color="warning" dot>
+            <v-badge :model-value="item.attention === true" color="warning" dot>
               <component :is="item.icon" :size="20" aria-hidden="true" />
             </v-badge>
           </template>
