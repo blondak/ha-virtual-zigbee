@@ -399,9 +399,11 @@ running H2 stack:
 ```
 
 The H2 firmware currently starts the ESP Zigbee stack as a router. It waits for
-at least one `switch` mapping, then registers every mapped `switch.*` entity as
-a Zigbee Mains Power Outlet / On/Off endpoint. Other accepted mapping domains
-remain pending until their native Zigbee endpoint implementations are added.
+at least one `switch` or `light` mapping, then registers mapped `switch.*`
+entities as Zigbee Mains Power Outlet / OnOff endpoints and mapped `light.*`
+entities as Zigbee On/Off Light endpoints. `sensor` and `binary_sensor`
+mappings remain pending until their native Zigbee endpoint implementations are
+added.
 It does not start network steering automatically;
 `POST /api/zigbee?action=pair` sends an explicit 180 second pairing request to
 H2. H2 cancels network steering when the window expires. The Zigbee coordinator

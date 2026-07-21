@@ -10,24 +10,29 @@ Switch can see and control them as ordinary Zigbee devices.
 
 ## Current implementation status
 
-This repository currently contains the working implementation layer:
+This repository currently contains:
 
 - Shared C++ model for supported Home Assistant domains.
-- Shared UART frame protocol for P4 <-> H2 traffic.
+- Shared framed protocol for P4 <-> H2 runtime traffic and H2 application OTA.
 - Shared bridge logic for mapping Zigbee commands to Home Assistant service calls.
 - Native CMake tests for the shared code.
 - PlatformIO subprojects for P4 and H2 firmware.
-- P4 HTTP API, network/HA configuration and Vue setup/debug UI.
+- P4 HTTP API, Ethernet/HA configuration and embedded Vue/Vuetify Web UI.
 - P4 Web UI/API first-run admin password, session cookie login and CSRF
   protection for mutating API requests.
-- P4 to H2 runtime UART link with H2 OTA and endpoint config sync.
+- Guided first-run setup, Home Assistant entity mapping, device state inspection,
+  firmware/configuration maintenance and diagnostics.
+- English and Czech UI, automatic/light/dark theme and configurable automatic
+  status refresh.
+- P4 to H2 runtime UART link with H2 OTA, endpoint config sync and H2-reported
+  endpoint state monitoring.
 - H2 persists the latest endpoint config and P4 can resync it during status
   checks if H2 restarts independently.
 - H2 OTA partition layout includes ESP Zigbee NVRAM partitions (`zb_storage`,
   `zb_fct`).
 - H2 ESP Zigbee runtime configured as a Zigbee router.
-- H2 registers every mapped `switch` entity as a Zigbee Mains Power Outlet /
-  On/Off endpoint.
+- H2 registers every mapped `switch` entity as a Zigbee Mains Power Outlet and
+  every mapped `light` entity as a Zigbee On/Off Light.
 - Explicit Zigbee pairing control from the P4 UI with a bounded 180 second
   window; H2 does not automatically join an open network at an arbitrary time.
 - P4 Home Assistant WebSocket state monitor with initial/fallback REST polling
@@ -35,8 +40,12 @@ This repository currently contains the working implementation layer:
 - H2-to-P4 Zigbee On/Off command forwarding to Home Assistant `switch`/`light`
   service calls.
 
-Native `light`, `sensor` and `binary_sensor` Zigbee endpoints, and richer
-endpoint coverage are the next implementation stages.
+The mapping UI and P4 device-state API also support `sensor` and
+`binary_sensor` entities. Their endpoint plans are validated and persisted, but
+the current H2 runtime activates only `switch` and `light` On/Off endpoints.
+Native measurement/IAS registration and reporting for `sensor` and
+`binary_sensor` remain future work. Light brightness, color temperature and RGB
+are not implemented yet.
 
 ## Layout
 
@@ -45,9 +54,64 @@ firmware/p4/      ESP32-P4 host PlatformIO project
 firmware/h2/      ESP32-H2 Zigbee PlatformIO project
 lib/              shared portable C++ library
 tests/native/     native tests for shared logic
+web/p4/           Vue 3 + Vuetify 4 Web UI and Playwright tests
 docs/             implementation notes and API contracts
 PLAN.md           agreed product/implementation plan
 ```
+
+## P4 <-> H2 connection and wiring
+
+Detailed wiring, transport and recovery notes are available in
+[docs/wiring.md](docs/wiring.md).
+
+### Recommended `uart_gpio` connection
+
+The default and currently complete transport is a crossed 3.3 V UART link:
+
+| ESP32-P4-POE-ETH | ESP32-H2-Zero-M | Purpose |
+| --- | --- | --- |
+| GPIO20 (UART1 TX) | GPIO23 / U0RXD | P4 to H2 data |
+| GPIO21 (UART1 RX) | GPIO24 / U0TXD | H2 to P4 data |
+| GND | GND | Common signal reference |
+
+TX must connect to RX and RX to TX. Both sides use 3.3 V logic. Power the
+boards through their normal inputs; do not connect 5 V/VBUS between the boards
+unless the power path has been deliberately verified. A common GND is required.
+
+The default runtime baud rate is 460800 baud. P4 can probe common fallback
+rates, including 115200, when talking to an older H2 firmware. The Web UI can
+select the H2 link transport, but UART port and pins are currently compile-time
+settings in the two `platformio.ini` files. The relevant P4 flags are
+`ZM_H2_UART_TX_GPIO` and `ZM_H2_UART_RX_GPIO`; the H2 side uses the corresponding
+crossed `ZM_H2_UART_RX_GPIO` and `ZM_H2_UART_TX_GPIO` values.
+
+BOOT and RESET wiring is not required for normal runtime operation or resident
+H2 OTA. The first H2 installation and recovery from a non-booting H2 image still
+require a direct H2 USB/ROM flash. Automatic BOOT/RESET control from P4 is not
+implemented, so no default GPIOs are assigned to those signals.
+
+### Direct USB-C connection
+
+The source contains an optional P4 USB-host mode and USB device diagnostics,
+but it is disabled in the default build. Runtime communication and H2 flashing
+over a direct P4-to-H2 USB-C cable are not implemented yet. Do not select or
+wire USB-C as the only P4-H2 path for a production installation; use
+`uart_gpio`.
+
+## First installation
+
+Prerequisites are PlatformIO, CMake, Python 3 and Node.js/npm. The P4 build runs
+`npm ci` automatically when `web/p4/node_modules` is missing.
+
+1. Flash H2 directly once so its bootloader, OTA partition table, Zigbee NVRAM
+   partitions and application are installed.
+2. Flash P4, connect Ethernet and wire the UART link shown above.
+3. Open the IP address printed by P4 on its serial console, create the admin
+   password and complete the Setup guide.
+4. Add Home Assistant mappings on the Mappings page. Endpoint changes cause H2
+   to rebuild its Zigbee endpoints and may trigger an H2 restart.
+5. Start the bounded pairing window on the H2 + Zigbee page and pair the bridge
+   with the Zigbee coordinator/TaHoma Switch.
 
 ## Native verification
 
@@ -57,6 +121,22 @@ PlatformIO is not required for the shared-code tests:
 cmake -S . -B /tmp/zigbee-mirror-build
 cmake --build /tmp/zigbee-mirror-build
 /tmp/zigbee-mirror-build/native_tests
+```
+
+Web UI verification:
+
+```sh
+cd web/p4
+npm ci
+npm run build
+npm run test:e2e
+```
+
+For local UI development against a physical P4:
+
+```sh
+cd web/p4
+P4_PROXY_TARGET=http://192.168.1.50 npm run dev
 ```
 
 ## PlatformIO builds
@@ -80,12 +160,46 @@ These targets copy the OTA application images into `dist/` as stable filenames:
 
 ```text
 dist/firmware.p4.bin
+dist/firmware.p4.factory.bin
 dist/firmware.h2.bin
 dist/firmware.h2.factory.bin
 dist/partitions.h2.bin
 ```
 
-The same images can be uploaded over the P4 HTTP API. The H2 firmware is sent
+`firmware.*.bin` files are application-only images for OTA. The factory images
+contain the complete flash layout used for initial/recovery flashing. Builds are
+fingerprinted and skipped when their inputs and outputs are unchanged; use
+`FORCE_REBUILD=1 make build-p4` or `FORCE_REBUILD=1 make build-h2` to force one.
+
+## Direct upload and serial monitor
+
+PlatformIO upload targets build as needed and flash the board connected to the
+selected serial port:
+
+```sh
+make upload-h2 H2_PORT=/dev/ttyACM0
+make upload-p4 P4_PORT=/dev/ttyACM1
+
+make monitor-h2 H2_PORT=/dev/ttyACM0
+make monitor-p4 P4_PORT=/dev/ttyACM1
+```
+
+`PORT=/dev/ttyACM0` can be used as a common override for any single-board
+command. Port names are examples and must match the local machine. For a full
+P4 factory/recovery flash use:
+
+```sh
+make factory-upload-p4 P4_PORT=/dev/ttyACM1
+make recovery-upload-p4 P4_PORT=/dev/ttyACM1
+```
+
+`recovery-upload-p4` erases the complete P4 flash first and therefore removes
+stored configuration.
+
+## OTA upload
+
+Application images can be uploaded over the P4 HTTP API or from the Firmware
+page in Web UI. The H2 firmware is sent
 through the P4 bridge to the resident H2 OTA agent, so `IP` is the P4 API
 address:
 

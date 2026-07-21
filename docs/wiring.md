@@ -1,67 +1,60 @@
 # P4 <-> H2 Wiring
 
 The ESP32-P4 host must be able to communicate with the ESP32-H2 during normal
-runtime and should also be able to put the H2 into a firmware update mode for
-web-based H2 flashing.
+runtime. The current supported path also carries application OTA data to the
+resident H2 firmware.
 
-The wiring is intentionally a runtime configuration item. The P4 firmware should
-ship with sane defaults, then store the selected H2 link profile in NVS and allow
-it to be changed from the Web UI/API.
+The transport profile is stored in P4 NVS and can be changed from the Web UI or
+API. UART pin numbers and port selection are currently compile-time settings;
+the API reports them but does not modify them.
 
 ## Link profiles
 
 ### `uart_gpio`
 
-This is the recommended first implementation because it gives the P4 a stable
-runtime transport and supports resident H2 OTA updates without BOOT/RST control
-once the H2 has been flashed with the OTA agent firmware.
+This is the recommended and currently complete implementation. It gives P4 a
+stable runtime transport and supports resident H2 OTA updates without BOOT/RST
+control once H2 has been flashed with the OTA agent firmware.
 
 | ESP32-P4 | ESP32-H2 | Purpose |
 | --- | --- | --- |
 | GPIO20 / UART TX | GPIO23 / U0RXD | P4 -> H2 runtime protocol and resident OTA |
 | GPIO21 / UART RX | GPIO24 / U0TXD | H2 -> P4 runtime protocol and resident OTA |
-| GPIO output | EN/RESET | Optional recovery/reset control |
-| GPIO output | BOOT/IO0 | Optional ROM download recovery control |
 | GND | GND | Common reference |
 
-Configurable fields:
+The boards use 3.3 V logic. TX and RX must be crossed and both boards must share
+GND. Power the boards through their normal inputs; do not join their 5 V/VBUS
+rails unless the power path has been deliberately verified.
+
+The selected transport is configurable:
 
 ```json
 {
-  "transport": "uart_gpio",
-  "uart": {
-    "port": 1,
-    "txGpio": 20,
-    "rxGpio": 21,
-    "baud": 460800,
-    "flashBaud": 460800
-  },
-  "resetGpio": -1,
-  "bootGpio": -1,
-  "activeLowReset": true,
-  "activeLowBoot": true
+  "transport": "uart_gpio"
 }
 ```
 
-The default P4 UART mapping matches the swapped stacked-board wiring where P4 GPIO20 is
-wired to H2 GPIO23/U0RXD and P4 GPIO21 is wired to H2 GPIO24/U0TXD. The default
-runtime baud rate is 460800; the P4 probes common fallback rates including 115200
-when querying the H2, so older H2 firmware remains reachable. If the two P4 wires
-are physically swapped, only `txGpio` and `rxGpio` need to be swapped in the P4
-firmware build flags.
+The response from `/api/h2/link-config` includes a read-only `uart` block with
+the active port, TX/RX GPIOs, configured/auto-tuned baud rate and buffer sizes.
+Change the compile-time `ZM_H2_UART_*` flags in both PlatformIO projects when a
+different physical pin mapping is required.
+
+The default P4 UART mapping matches the swapped stacked-board wiring where P4
+GPIO20 is wired to H2 GPIO23/U0RXD and P4 GPIO21 is wired to H2 GPIO24/U0TXD.
+The default runtime baud rate is 460800; P4 probes common fallback rates
+including 115200 when querying H2, so older H2 firmware remains reachable.
 
 The first H2 firmware with this OTA agent still needs to be installed through a
 normal flashing path. After that, `/api/firmware/h2` can update the H2 app over
 the two UART wires. If the H2 app is corrupted badly enough that the resident
-agent does not boot, recovery still requires USB/ROM flashing or optional
-BOOT/RST wiring.
+agent does not boot, recovery requires direct H2 USB/ROM flashing. P4-controlled
+BOOT/RST recovery is not implemented and no default GPIOs are assigned for it.
 
 ### `usb_serial_jtag`
 
-This is a possible later profile for a direct USB-C cable between P4 and H2.
-The local ESP-IDF configuration indicates that the P4 target supports USB
-OTG/host and the H2 target supports USB Serial/JTAG, so the software stack can
-be designed for it.
+This is an experimental profile for a possible direct USB-C cable between P4
+and H2. The source contains optional P4 USB-host initialization and read-only
+device enumeration diagnostics, but the default build disables that mode.
 
 It still depends on the physical board wiring:
 
@@ -71,30 +64,8 @@ It still depends on the physical board wiring:
 - The USB-C CC role wiring must allow P4 host -> H2 device negotiation.
 - The H2 must enumerate as an ESP USB Serial/JTAG device.
 
-Configurable fields:
-
-```json
-{
-  "transport": "usb_serial_jtag",
-  "usb": {
-    "vid": 12346,
-    "pid": 4097,
-    "interface": 0,
-    "flashBaud": 460800
-  },
-  "resetGpio": -1,
-  "bootGpio": -1
-}
-```
-
-With a pure USB-C link, reset/boot control may not be available through ordinary
-GPIOs. In that case H2 firmware upload can work only if one of these is true:
-
-- the P4 USB host code can trigger the ESP ROM USB Serial/JTAG download mode,
-- the H2 is manually placed into bootloader mode,
-- the H2 runs a resident firmware update agent that accepts updates over the
-  normal runtime protocol.
-
-For the first hardware bring-up, keep `uart_gpio` as the stable path and treat
-`usb_serial_jtag` as an experimental profile until the P4 can enumerate the H2
-over a direct USB-C cable.
+Even in builds that enable USB host diagnostics, the current firmware does not
+implement the USB Serial/JTAG runtime protocol or an H2 USB flasher. A pure
+USB-C link therefore cannot replace `uart_gpio` yet. Keep `uart_gpio` as the
+runtime and OTA path; use a direct H2 USB connection for initial/recovery
+flashing.
