@@ -663,6 +663,25 @@ test('firmware configuration backup input has visible prepend affordance', async
   await expect(page.getByRole('button', { name: 'Configuration backup file', exact: true })).toBeAttached()
 })
 
+test('P4 firmware presents missing OTA metadata as a running application', async ({ page }) => {
+  await page.route('**/api/ota/status', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ...apiPayloads['/api/ota/status'],
+        state: 'unavailable',
+      }),
+    })
+  })
+
+  await page.goto('/#firmware')
+
+  await expect(page.getByText('Running', { exact: true })).toBeVisible()
+  await expect(page.getByText(/OTA state not recorded/)).toBeVisible()
+  await expect(page.getByText('Unavailable', { exact: true })).toHaveCount(0)
+})
+
 test('P4 firmware upload requires confirmation and keeps the OTA endpoint', async ({ page }) => {
   let uploadRequests = 0
   await page.route('**/api/ota/p4', async (route) => {

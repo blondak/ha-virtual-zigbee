@@ -99,7 +99,32 @@ const p4App = computed(() => props.ota?.app ?? {})
 const p4Build = computed(() => props.ota?.build ?? {})
 const p4Version = computed(() => p4App.value.version ?? '-')
 const p4State = computed(() => props.ota?.state ?? 'unknown')
-const p4StateTone = computed(() => (['valid', 'new', 'pending_verify', 'factory'].includes(p4State.value) ? 'success' : 'warning'))
+const p4StatePresentation = computed(() => {
+  if (p4State.value === 'valid') {
+    return { label: t('firmware.p4.states.verified'), tone: 'success', detail: '' }
+  }
+  if (p4State.value === 'factory') {
+    return { label: t('firmware.p4.states.factory'), tone: 'success', detail: '' }
+  }
+  if (p4State.value === 'new' || p4State.value === 'pending_verify') {
+    return { label: t('firmware.p4.states.verificationPending'), tone: 'warning', detail: '' }
+  }
+  if (p4State.value === 'invalid') {
+    return { label: t('firmware.p4.states.invalid'), tone: 'error', detail: '' }
+  }
+  if (p4State.value === 'aborted') {
+    return { label: t('firmware.p4.states.aborted'), tone: 'error', detail: '' }
+  }
+  return {
+    label: t('firmware.p4.states.running'),
+    tone: 'success',
+    detail: t('firmware.p4.states.notRecorded'),
+  }
+})
+const p4Summary = computed(() => {
+  const build = p4Build.value.compact || p4Build.value.timestamp || t('firmware.values.buildUnavailable')
+  return p4StatePresentation.value.detail ? `${build} · ${p4StatePresentation.value.detail}` : build
+})
 const h2Reachable = computed(() => Boolean(props.h2Status?.reachable))
 const h2Firmware = computed(() => props.h2Status?.firmware ?? {})
 const h2Version = computed(() => h2Firmware.value.version ?? '-')
@@ -314,9 +339,13 @@ function formatBytesPerSecond(value) {
         <v-window-item value="p4">
           <div class="pa-4 pa-sm-6">
             <v-list lines="two" density="comfortable">
-              <v-list-item :title="p4Version" :subtitle="p4Build.compact || p4Build.timestamp || t('firmware.values.buildUnavailable')">
+              <v-list-item :title="p4Version" :subtitle="p4Summary">
                 <template #prepend><v-avatar color="primary" variant="tonal"><Cpu :size="20" /></v-avatar></template>
-                <template #append><v-chip size="small" :color="toneColor(p4StateTone)" variant="tonal">{{ p4State }}</v-chip></template>
+                <template #append>
+                  <v-chip size="small" :color="toneColor(p4StatePresentation.tone)" variant="tonal">
+                    {{ p4StatePresentation.label }}
+                  </v-chip>
+                </template>
               </v-list-item>
               <v-list-item
                 :title="ota?.next?.label || t('firmware.values.partitionUnavailable')"

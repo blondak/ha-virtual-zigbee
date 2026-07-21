@@ -412,6 +412,15 @@ export default {
     },
     p4: {
       nextPartition: 'Následující OTA oddíl · {size}',
+      states: {
+        running: 'Běží',
+        verified: 'Běží · Ověřeno',
+        factory: 'Běží · Tovární image',
+        verificationPending: 'Běží · Čeká na ověření',
+        notRecorded: 'Stav OTA není zaznamenán',
+        invalid: 'Neplatná image',
+        aborted: 'Aktualizace přerušena',
+      },
     },
     h2: {
       transport: 'Transport P4–H2 a připravenost flasheru',

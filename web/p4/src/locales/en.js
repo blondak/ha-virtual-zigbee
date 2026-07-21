@@ -412,6 +412,15 @@ export default {
     },
     p4: {
       nextPartition: 'Next OTA partition · {size}',
+      states: {
+        running: 'Running',
+        verified: 'Running · Verified',
+        factory: 'Running · Factory image',
+        verificationPending: 'Running · Verification pending',
+        notRecorded: 'OTA state not recorded',
+        invalid: 'Invalid image',
+        aborted: 'Update aborted',
+      },
     },
     h2: {
       transport: 'P4 to H2 transport and flasher readiness',

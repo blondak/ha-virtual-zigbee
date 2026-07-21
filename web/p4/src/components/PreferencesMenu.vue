@@ -43,7 +43,7 @@ const {
         :aria-label="t('preferences.menu')"
         :title="t('preferences.menu')"
       >
-        <UserCircle :size="19" />
+        <UserCircle :size="19" :class="{ 'mr-2': showLabel }" />
         <span v-if="showLabel">{{ t('common.admin') }}</span>
       </v-btn>
     </template>
