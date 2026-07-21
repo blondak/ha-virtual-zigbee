@@ -3,6 +3,7 @@
 .token
 config.local.mk
 codex-resume
+PLAN.md
 build/
 cmake-build-*/
 dist/
